@@ -1,0 +1,6 @@
+RewriteEngine On
+
+# API routing - all /api/v1/* requests go to api.php
+RewriteRule ^api/v1/?(.*)$ api.php [L,QSA]
+
+# SPA fallback is handled by Apache config (apache.conf)

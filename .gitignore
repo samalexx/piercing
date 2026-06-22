@@ -1,0 +1,29 @@
+# Docker
+mysql_data/
+
+# Environment
+.env
+*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+
+# Vendor
+backend/lib/vendor/
+
+# Database init (actual credentials)
+db/init.sql
+db/init/*.sql
+!db/init/example.sql  
+# Build output  
+dist/ 

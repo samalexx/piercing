@@ -1,0 +1,23 @@
+{
+    "name": "piercing/dashboard",
+    "description": "Piercing Dashboard",
+    "type": "project",
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/",
+            "Piercing\\Framework\\": "framework/src"
+        }
+    },
+    "require": {
+        "php": ">=8.2",
+        "symfony/http-foundation": "*",
+        "php-di/php-di": "*",
+        "symfony/serializer": "*",
+        "symfony/validator": "*",
+        "symfony/property-access": "*",
+        "symfony/property-info": "*"
+    },
+    "config": {
+        "vendor-dir": "lib/vendor"
+    }
+}
