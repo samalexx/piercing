@@ -1,5 +1,9 @@
 RewriteEngine On
 
+# Ensure Authorization header is available to PHP (for JWT)
+RewriteCond %{HTTP:Authorization} ^(.+)$
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%1]
+
 # API routing - all /api/v1/* requests go to api.php
 RewriteRule ^api/v1/?(.*)$ api.php [L,QSA]
 
