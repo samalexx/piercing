@@ -7,6 +7,9 @@ use Symfony\Component\HttpFoundation\Request;
 
 abstract class AbstractController
 {
+    // Меняй это число при каждом деплое новых фич на фронтенде
+    const APP_VERSION = 2;
+
     protected function json(mixed $data, int $status = 200): JsonResponse
     {
         return new JsonResponse($data, $status, [
@@ -19,17 +22,19 @@ abstract class AbstractController
     protected function success(mixed $data = null, string $message = 'OK', int $status = 200): JsonResponse
     {
         return $this->json([
-            'error'   => false,
-            'message' => $message,
-            'data'    => $data,
+            'error'       => false,
+            'message'     => $message,
+            'data'        => $data,
+            'app_version' => self::APP_VERSION,
         ], $status);
     }
 
     protected function error(string $message, int $status = 400): JsonResponse
     {
         return $this->json([
-            'error'   => true,
-            'message' => $message,
+            'error'       => true,
+            'message'     => $message,
+            'app_version' => self::APP_VERSION,
         ], $status);
     }
 

@@ -46,8 +46,8 @@ RewriteRule ^api/v1/?(.*)$ backend/api.php [L,QSA]
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 
-# Всё остальное — на index.html (SPA fallback)
-RewriteRule ^(.*)$ index.html [L]
+# Всё остальное — на index.php
+RewriteRule ^(.*)$ index.php [L]
 HTACCESS
 # Удаляем пустые и лишние папки из фронтенда
 rm -rf "$DIST/ext" 2>/dev/null || true
@@ -55,7 +55,6 @@ rm -rf "$DIST/ext" 2>/dev/null || true
 # Удаляем старые HTML-страницы (теперь используются PHP-шаблоны из app/views/)
 rm -f "$DIST/app/pages/login.html" "$DIST/app/pages/dashboard.html" "$DIST/app/pages/records.html" "$DIST/app/pages/admin.html" 2>/dev/null || true
 rmdir "$DIST/app/pages" 2>/dev/null || true
-
 
 # Удаляем лишнее из backend
 rm -rf "$DIST/backend/lib/vendor" 2>/dev/null || true

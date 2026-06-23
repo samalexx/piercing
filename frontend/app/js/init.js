@@ -1,3 +1,30 @@
+// Service Worker — принудительное обновление кеша при новом деплое
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/app/sw.js').then(function(reg) {
+        // Если есть ожидающий worker — значит вышла новая версия
+        if (reg.waiting) {
+            reg.waiting.postMessage({action: 'skipWaiting'});
+            window.location.reload();
+        }
+        // Слушаем новых workers
+        reg.addEventListener('updatefound', function() {
+            var newWorker = reg.installing;
+            newWorker.addEventListener('statechange', function() {
+                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                    newWorker.postMessage({action: 'skipWaiting'});
+                    window.location.reload();
+                }
+            });
+        });
+    }).catch(function() {
+        // Service Worker не поддерживается — игнорируем
+    });
+    // При активации нового worker — перезагружаем страницу
+    navigator.serviceWorker.addEventListener('controllerchange', function() {
+        window.location.reload();
+    });
+}
+
 var ws_globals = {};
 
 ws_globals.apiBase = '/api/v1';
