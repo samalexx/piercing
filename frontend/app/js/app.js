@@ -1,6 +1,7 @@
 var App = {
     currentPage: 'login',
     chartInstance: null,
+    recordsStatusFilter: 'active',
 
     init: function() {
         // Create toast container (survives body.innerHTML replacement)
@@ -335,12 +336,40 @@ var App = {
         });
     },
 
-    loadRecords: function() {
+    loadRecords: function(params) {
         var self = this;
-        ws_globals.api.get('/records', function(res) {
+        if (!params) params = {};
+        if (!params.status) params.status = this.recordsStatusFilter || 'active';
+        var query = '/records';
+        var qs = [];
+        if (params.date_from) qs.push('date_from=' + params.date_from);
+        if (params.date_to) qs.push('date_to=' + params.date_to);
+        if (params.search) qs.push('search=' + encodeURIComponent(params.search));
+        if (params.status) qs.push('status=' + params.status);
+        if (qs.length) query += '?' + qs.join('&');
+        ws_globals.api.get(query, function(res) {
             if (res.error) return;
             self.renderRecords(res.data || []);
         });
+    },
+
+    applyFilters: function() {
+        var params = {};
+        var dateFrom = document.getElementById('filter-date-from').value;
+        var dateTo = document.getElementById('filter-date-to').value;
+        var search = document.getElementById('filter-search').value;
+        if (dateFrom) params.date_from = dateFrom;
+        if (dateTo) params.date_to = dateTo;
+        if (search) params.search = search;
+        this.loadRecords(params);
+    },
+
+    switchRecordsTab: function(status) {
+        this.recordsStatusFilter = status;
+        document.querySelectorAll('.records-tab').forEach(function(tab) {
+            tab.classList.toggle('active', tab.dataset.status === status);
+        });
+        this.loadRecords();
     },
 
     renderRecords: function(records) {
@@ -348,33 +377,60 @@ var App = {
         if (!tbody) return;
 
         if (records.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-secondary)">Нет записей</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-secondary)">Нет записей</td></tr>';
             return;
         }
 
+        // Sort: records without date first, then ascending by date
+        records.sort(function(a, b) {
+            var aHasDate = a.record_date ? 1 : 0;
+            var bHasDate = b.record_date ? 1 : 0;
+            // Records without date come first
+            if (aHasDate !== bHasDate) {
+                return aHasDate - bHasDate;
+            }
+            // Both have dates — sort ascending
+            if (a.record_date && b.record_date) {
+                if (a.record_date < b.record_date) return -1;
+                if (a.record_date > b.record_date) return 1;
+                // Same date — sort by time ascending
+                var aTime = a.record_time || '';
+                var bTime = b.record_time || '';
+                if (aTime < bTime) return -1;
+                if (aTime > bTime) return 1;
+            }
+            return 0;
+        });
+
+        var statusLabels = {
+            'active': 'Активная',
+            'clarification': 'Уточнение',
+            'completed': 'Завершена'
+        };
+
         var html = '';
         records.forEach(function(r) {
+            var dateStr = r.record_date ? ws_globals.formatDate(r.record_date) : '—';
+            var timeStr = r.record_time ? r.record_time.substring(0, 5) : '—';
             var items = (r.items || []).map(function(i) {
                 var name = i.piercing_type_name;
                 var qty = i.quantity || 1;
                 return qty > 1 ? name + ' ×' + qty : name;
             }).join(', ');
-            var dateStr = r.record_date ? ws_globals.formatDate(r.record_date) : '—';
-            var timeStr = r.record_time ? r.record_time.substring(0, 5) : '—';
+            var statusText = statusLabels[r.status] || '';
             html += '\
-                <tr>\
-                    <td data-label="Клиент">' + (r.client_name || '') + '</td>\
+                <tr onclick="App.showRecordDetail(' + r.id + ')" style="cursor:pointer">\
+                    <td data-label="Клиент">\
+                        <span class="client-status client-status--' + (r.status || 'active') + '">' + statusText + '</span>\
+                        <span class="client-name">' + (r.client_name || '') + '</span>\
+                    </td>\
                     <td data-label="Описание" class="description-cell">' + (r.description || '—') + '</td>\
                     <td data-label="Дата">' + dateStr + '</td>\
                     <td data-label="Время">' + timeStr + '</td>\
-                    <td data-label="Платформа">' + (r.platform_name || '—') + '</td>\
-                    <td data-label="Юзер">' + (r.platform_user || '—') + '</td>\
                     <td data-label="Пирсинг">' + items + '</td>\
-                    <td data-label="Сумма">' + ws_globals.formatMoney(r.total_price) + '</td>\
-                    <td data-label="Доход">' + ws_globals.formatMoney(r.total_master_income) + '</td>\
                     <td data-label="Действия">\
-                        <button class="btn-action" onclick="App.editRecord(' + r.id + ')" title="Редактировать">✏️</button>\
-                        <button class="btn-action" onclick="App.deleteRecord(' + r.id + ')" title="Удалить">🗑️</button>\
+                        <button class="btn-action" onclick="event.stopPropagation(); App.editRecord(' + r.id + ')" title="Редактировать">✏️</button>\
+                        <button class="btn-action" onclick="event.stopPropagation(); App.deleteRecord(' + r.id + ')" title="Удалить">🗑️</button>\
                     </td>\
                 </tr>';
         });
@@ -507,6 +563,9 @@ var App = {
         if (!clientName) { alert('Введите имя клиента'); return; }
         if (items.length === 0) { alert('Выберите хотя бы один вид пирсинга'); return; }
 
+        // Auto-set status: clarification if no date+time, active if both present
+        var status = (recordDate && recordTime) ? 'active' : 'clarification';
+
         var data = {
             client_name: clientName,
             description: description || null,
@@ -514,7 +573,8 @@ var App = {
             record_time: recordTime || null,
             platform_id: platformId ? parseInt(platformId) : null,
             platform_user: platformUser || null,
-            items: items
+            items: items,
+            status: status
         };
 
         var self = this;
@@ -547,6 +607,114 @@ var App = {
                 }
             });
         });
+    },
+
+    showRecordDetail: function(id) {
+        var self = this;
+        ws_globals.api.get('/records/' + id, function(res) {
+            if (res.error) return;
+            var r = res.data;
+            var modal = document.getElementById('record-detail-modal');
+            var content = document.getElementById('record-detail-content');
+            if (!modal || !content) return;
+
+            var items = (r.items || []).map(function(i) {
+                var name = i.piercing_type_name;
+                var qty = i.quantity || 1;
+                return qty > 1 ? name + ' ×' + qty : name;
+            }).join(', ');
+
+            var dateStr = r.record_date ? ws_globals.formatDate(r.record_date) : '—';
+            var timeStr = r.record_time ? r.record_time.substring(0, 5) : '—';
+
+            var statusLabels = {
+                'active': 'Активная',
+                'clarification': 'Уточнение',
+                'completed': 'Завершена'
+            };
+            var statusText = statusLabels[r.status] || '';
+
+            // Build status action buttons — only "Завершить" for active/clarification
+            var statusActionsHtml = '';
+            if (r.status === 'active' || r.status === 'clarification') {
+                statusActionsHtml = '\
+                    <div class="detail-actions">\
+                        <button class="btn-status btn-status-complete" onclick="App.setRecordStatus(' + r.id + ',\'completed\')">✅ Завершить</button>\
+                    </div>';
+            } else if (r.status === 'completed') {
+                statusActionsHtml = '\
+                    <div class="detail-actions">\
+                        <button class="btn-status btn-status-active" onclick="App.setRecordStatus(' + r.id + ',\'active\')">🟢 Вернуть в активные</button>\
+                    </div>';
+            }
+
+            content.innerHTML = '\
+                <h2>Детали записи</h2>\
+                <div class="detail-grid">\
+                    <div class="detail-row">\
+                        <span class="detail-label">Клиент</span>\
+                        <span class="detail-value">' + self.escapeHtml(r.client_name || '') + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Описание</span>\
+                        <span class="detail-value">' + self.escapeHtml(r.description || '—') + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Дата</span>\
+                        <span class="detail-value">' + dateStr + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Время</span>\
+                        <span class="detail-value">' + timeStr + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Платформа</span>\
+                        <span class="detail-value">' + self.escapeHtml(r.platform_name || '—') + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Юзер платформы</span>\
+                        <span class="detail-value">' + self.escapeHtml(r.platform_user || '—') + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Пирсинг</span>\
+                        <span class="detail-value">' + items + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Сумма</span>\
+                        <span class="detail-value accent">' + ws_globals.formatMoney(r.total_price) + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Доход мастера</span>\
+                        <span class="detail-value success">' + ws_globals.formatMoney(r.total_master_income) + '</span>\
+                    </div>\
+                    <div class="detail-row">\
+                        <span class="detail-label">Статус</span>\
+                        <span class="detail-value"><span class="client-status client-status--' + (r.status || 'active') + '">' + statusText + '</span></span>\
+                    </div>\
+                </div>\
+                ' + statusActionsHtml + '\
+                <div class="btn-group">\
+                    <button class="btn-cancel" onclick="App.closeRecordDetail()">Закрыть</button>\
+                </div>';
+
+            modal.classList.add('active');
+        });
+    },
+
+    setRecordStatus: function(id, newStatus) {
+        var self = this;
+        ws_globals.api.put('/records/' + id, {status: newStatus}, function(res) {
+            if (!res.error) {
+                self.closeRecordDetail();
+                self.loadRecords();
+                App.showNotify('Статус обновлён', 'success');
+            }
+        });
+    },
+
+    closeRecordDetail: function() {
+        var modal = document.getElementById('record-detail-modal');
+        if (modal) modal.classList.remove('active');
     },
 
     switchAdminTab: function(tab) {

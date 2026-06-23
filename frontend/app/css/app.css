@@ -690,6 +690,207 @@ body {
     white-space: normal;
     word-break: break-word;
     overflow-wrap: break-word;
+    text-align: right;
+}
+
+/* Card view: ensure description value is on the right */
+@container tablecard (max-width: 640px) {
+    .records-container .description-cell {
+        max-width: none;
+        text-align: right;
+        justify-content: space-between;
+    }
+}
+
+/* ============================================================
+   Records Tabs (Активные / Завершённые)
+   ============================================================ */
+.records-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: var(--space-md);
+    border-bottom: 1px solid var(--border);
+}
+
+.records-tab {
+    padding: var(--space-sm) var(--space-md);
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    border-bottom: 2px solid transparent;
+    transition: all 0.3s;
+    white-space: nowrap;
+    font-family: inherit;
+}
+
+.records-tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+}
+
+.records-tab:hover:not(.active) {
+    color: var(--text-primary);
+}
+
+/* ============================================================
+   Client Status Label (над именем клиента)
+   ============================================================ */
+.client-status {
+    display: block;
+    font-size: 10px;
+    line-height: 1.2;
+    margin-bottom: 2px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.client-status--active {
+    color: var(--success);
+}
+
+.client-status--clarification {
+    color: var(--warning);
+}
+
+.client-status--completed {
+    color: var(--text-secondary);
+}
+
+/* ============================================================
+   Detail Status Actions (кнопки смены статуса в детальной карточке)
+   ============================================================ */
+.detail-actions {
+    display: flex;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+    margin-top: var(--space-md);
+    padding-top: var(--space-md);
+    border-top: 1px solid var(--border);
+}
+
+.btn-status {
+    padding: var(--space-sm) var(--space-md);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    transition: all 0.2s;
+    color: var(--text-secondary);
+    font-family: inherit;
+}
+
+.btn-status-active:hover {
+    border-color: var(--success);
+    color: var(--success);
+    background: rgba(46, 204, 113, 0.08);
+}
+
+.btn-status-clarification:hover {
+    border-color: var(--warning);
+    color: var(--warning);
+    background: rgba(243, 156, 18, 0.08);
+}
+
+.btn-status-complete:hover {
+    border-color: var(--success);
+    color: var(--success);
+    background: rgba(46, 204, 113, 0.08);
+}
+
+/* ============================================================
+   Records Filters
+   ============================================================ */
+.records-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-md);
+    margin-bottom: var(--space-lg);
+    padding: var(--space-md);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.filter-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 140px;
+}
+
+.filter-group--grow {
+    flex: 1;
+    min-width: 180px;
+}
+
+.filter-group label {
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.filter-group input {
+    padding: var(--space-sm) var(--space-md);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+    box-sizing: border-box;
+    transition: border-color 0.3s;
+}
+
+.filter-group input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.filter-actions {
+    display: flex;
+    gap: var(--space-sm);
+    align-items: flex-end;
+    padding-bottom: 1px;
+}
+
+.btn-filter {
+    padding: var(--space-sm) var(--space-md);
+    background: var(--accent);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.3s;
+    white-space: nowrap;
+}
+
+.btn-filter:hover {
+    background: var(--accent-hover);
+}
+
+.btn-filter-reset {
+    padding: var(--space-sm) var(--space-md);
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    border-radius: 8px;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    transition: all 0.3s;
+    white-space: nowrap;
+}
+
+.btn-filter-reset:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
 }
 
 .btn-add {
@@ -1145,6 +1346,54 @@ body {
 }
 
 /* ============================================================
+   Detail Modal Grid
+   ============================================================ */
+.detail-grid {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+}
+
+.detail-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--space-md);
+    padding-bottom: var(--space-sm);
+    border-bottom: 1px solid var(--border);
+}
+
+.detail-row:last-child {
+    border-bottom: none;
+}
+
+.detail-label {
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    flex-shrink: 0;
+    min-width: 120px;
+}
+
+.detail-value {
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+    text-align: right;
+    word-break: break-word;
+}
+
+.detail-value.accent {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.detail-value.success {
+    color: var(--success);
+    font-weight: 600;
+}
+
+/* ============================================================
    Responsive Tables — Card Layout on narrow containers
    ============================================================ */
 
@@ -1243,6 +1492,26 @@ body {
 
     .table-card td:nth-child(2)::before {
         margin-bottom: 0;
+    }
+
+    /* Client cell: status above the label in card view */
+    .table-card td[data-label="Клиент"] {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .table-card td[data-label="Клиент"]::before {
+        order: 1;
+    }
+
+    .table-card td[data-label="Клиент"] .client-status {
+        order: 0;
+        margin-bottom: 4px;
+    }
+
+    .table-card td[data-label="Клиент"] .client-name {
+        order: 2;
+        font-weight: 500;
     }
 
     /* Dashboard small tables (platforms, by type) — compact cards */

@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS records (
     total_price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     total_master_income DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     pricing_period_id INT NULL,
+    status ENUM('active', 'clarification', 'completed') NOT NULL DEFAULT 'active',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (platform_id) REFERENCES platforms(id) ON DELETE SET NULL,
     FOREIGN KEY (pricing_period_id) REFERENCES pricing_periods(id) ON DELETE SET NULL

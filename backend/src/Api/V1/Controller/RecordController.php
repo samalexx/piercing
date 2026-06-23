@@ -16,19 +16,30 @@ class RecordController extends AbstractController
         $db = Database::connect();
         $dateFrom = $request->query->get('date_from');
         $dateTo = $request->query->get('date_to');
+        $search = $request->query->get('search');
+        $status = $request->query->get('status', 'active');
 
         $sql = '
             SELECT r.id, r.client_name, r.description, r.record_date, r.record_time,
                    r.platform_id, p.name as platform_name, r.platform_user,
                    r.total_price, r.total_master_income,
                    r.pricing_period_id, pp.name as period_name,
-                   r.created_at
+                   r.status, r.created_at
             FROM records r
             LEFT JOIN platforms p ON p.id = r.platform_id
             LEFT JOIN pricing_periods pp ON pp.id = r.pricing_period_id
             WHERE 1=1
         ';
         $bindings = [];
+
+        if ($status === 'active') {
+            $sql .= ' AND r.status IN (:status_active, :status_clarification)';
+            $bindings[':status_active'] = 'active';
+            $bindings[':status_clarification'] = 'clarification';
+        } elseif ($status === 'completed') {
+            $sql .= ' AND r.status = :status';
+            $bindings[':status'] = 'completed';
+        }
 
         if ($dateFrom) {
             $sql .= ' AND r.record_date >= :date_from';
@@ -37,6 +48,10 @@ class RecordController extends AbstractController
         if ($dateTo) {
             $sql .= ' AND r.record_date <= :date_to';
             $bindings[':date_to'] = $dateTo;
+        }
+        if ($search) {
+            $sql .= ' AND r.client_name LIKE :search';
+            $bindings[':search'] = '%' . $search . '%';
         }
 
         $sql .= ' ORDER BY r.record_date IS NULL, r.record_date DESC, r.created_at DESC';
@@ -105,9 +120,13 @@ class RecordController extends AbstractController
 
         $db->beginTransaction();
         try {
+            // Auto-set status: clarification if no date+time, active if both present
+            $recordTime = $data['record_time'] ?? null;
+            $status = ($recordDate && $recordTime) ? 'active' : 'clarification';
+
             $stmt = $db->prepare('
-                INSERT INTO records (client_name, description, record_date, record_time, platform_id, platform_user, total_price, total_master_income, pricing_period_id)
-                VALUES (:client_name, :description, :record_date, :record_time, :platform_id, :platform_user, 0, 0, :period_id)
+                INSERT INTO records (client_name, description, record_date, record_time, platform_id, platform_user, total_price, total_master_income, pricing_period_id, status)
+                VALUES (:client_name, :description, :record_date, :record_time, :platform_id, :platform_user, 0, 0, :period_id, :status)
             ');
             $stmt->execute([
                 ':client_name'   => sanitize($data['client_name']),
@@ -117,6 +136,7 @@ class RecordController extends AbstractController
                 ':platform_id'   => !empty($data['platform_id']) ? (int)$data['platform_id'] : null,
                 ':platform_user' => !empty($data['platform_user']) ? sanitize($data['platform_user']) : null,
                 ':period_id'     => $periodId,
+                ':status'        => $status,
             ]);
             $recordId = (int)$db->lastInsertId();
 
@@ -233,7 +253,7 @@ class RecordController extends AbstractController
             // Update scalar fields
             $fields = [];
             $bindings = [':id' => $id];
-            foreach (['client_name', 'description', 'record_date', 'record_time', 'platform_id', 'platform_user'] as $f) {
+            foreach (['client_name', 'description', 'record_date', 'record_time', 'platform_id', 'platform_user', 'status'] as $f) {
                 if (array_key_exists($f, $data)) {
                     $fields[] = "$f = :$f";
                     $val = $data[$f];
