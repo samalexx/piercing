@@ -46,6 +46,10 @@ $container->set(RouterInterface::class, function () {
     $router->add('GET', '/api/v1/dashboard/chart', \App\Api\V1\Controller\DashboardController::class, 'chart');
     $router->add('GET', '/api/v1/dashboard/upcoming', \App\Api\V1\Controller\DashboardController::class, 'upcoming');
 
+    // Reports
+    $router->add('GET', '/api/v1/reports/income', \App\Api\V1\Controller\ReportController::class, 'income');
+    $router->add('GET', '/api/v1/reports/income/export', \App\Api\V1\Controller\ReportController::class, 'exportIncome');
+
     // Master expenses
     $router->add('GET', '/api/v1/master-expenses', \App\Api\V1\Controller\MasterExpenseController::class, 'list');
     $router->add('POST', '/api/v1/master-expenses', \App\Api\V1\Controller\MasterExpenseController::class, 'create');

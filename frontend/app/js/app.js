@@ -2,14 +2,15 @@ var App = {
     currentPage: 'login',
     chartInstance: null,
     recordsStatusFilter: 'active',
+    dashboardToday: null,
 
     init: function() {
-        // Create toast container (survives body.innerHTML replacement)
+        // Контейнер тостов живёт вне body.innerHTML, чтобы не стирался
         var container = document.createElement('div');
         container.id = 'toast-container';
         document.body.appendChild(container);
 
-        // Create confirm modal (available on all pages)
+        // Модалка подтверждения нужна на всех страницах
         var confirmHtml = '\
             <div class="modal-overlay" id="confirm-modal">\
                 <div class="modal-wrapper">\
@@ -35,7 +36,7 @@ var App = {
 
     loadPage: function(page) {
         var self = this;
-        fetch('/app/views/pages/' + page + '.php')
+        fetch('/app/views/pages/' + page + '.php' + this.buildQuery())
             .then(function(r) { return r.text(); })
             .then(function(html) {
                 document.body.innerHTML = html;
@@ -45,7 +46,12 @@ var App = {
                         if (e.key === 'Enter') App.handleLogin();
                     });
                 }
-                if (page === 'dashboard') self.loadDashboard('month');
+                if (page === 'dashboard') {
+                    // Заходим всегда на актуальный период
+                    self.dashboardPeriod = 'month';
+                    self.dashboardAnchor = null;
+                    self.loadDashboard();
+                }
                 if (page === 'records') self.loadRecords();
                 if (page === 'admin') self.loadPiercingTypes();
             })
@@ -116,28 +122,240 @@ var App = {
         this.loadPage(page);
     },
 
+    // Шаблоны грузятся через fetch, им тоже нужна версия сборки
+    buildQuery: function() {
+        return ws_globals.build ? '?v=' + ws_globals.build : '';
+    },
+
+    // Пустая дата = "сейчас", тогда период считает сервер
+    dashboardPeriod: 'month',
+    dashboardAnchor: null,
+
+    setDashboardPeriod: function(period) {
+        // Дату не сбрасываем: из августа "Неделя" даёт неделю августа
+        this.dashboardPeriod = period;
+        this.loadDashboard();
+    },
+
+    resetDashboardPeriod: function() {
+        this.dashboardAnchor = null;
+        this.loadDashboard();
+    },
+
+    // direction: -1 назад, +1 вперёд
+    shiftDashboardPeriod: function(direction) {
+        var base = this.parseYmd(this.dashboardAnchor) || this.parseYmd(this.dashboardToday);
+        if (!base) return;
+
+        var d = new Date(base.y, base.m - 1, base.d);
+
+        if (this.dashboardPeriod === 'day') {
+            d.setDate(d.getDate() + direction);
+        } else if (this.dashboardPeriod === 'week') {
+            d.setDate(d.getDate() + direction * 7);
+        } else if (this.dashboardPeriod === 'year') {
+            d.setFullYear(d.getFullYear() + direction);
+        } else {
+            // Сначала на 1-е число: иначе 31 марта минус месяц даёт 3 марта
+            d.setDate(1);
+            d.setMonth(d.getMonth() + direction);
+        }
+
+        this.dashboardAnchor = this.toYmd(d);
+        this.loadDashboard();
+    },
+
     loadDashboard: function(period) {
+        if (period) this.dashboardPeriod = period;
+
+        var query = 'period=' + this.dashboardPeriod;
+        if (this.dashboardAnchor) query += '&date=' + this.dashboardAnchor;
+
         document.querySelectorAll('.period-btn').forEach(function(btn) {
-            btn.classList.toggle('active', btn.dataset.period === period);
+            btn.classList.toggle('active', btn.dataset.period === App.dashboardPeriod);
         });
 
         var self = this;
-        ws_globals.api.get('/dashboard/summary?period=' + period, function(res) {
+        ws_globals.api.get('/dashboard/summary?' + query, function(res) {
             if (res.error) return;
+
+            self.dashboardToday = res.data.today;
+            self.renderPeriodNav(res.data);
             self.renderDashboard(res.data);
 
-            // Chart запрос делаем только после того, как renderDashboard создал canvas
-            var now = new Date();
-            var year = now.getFullYear();
-            var month = String(now.getMonth() + 1).padStart(2, '0');
-            ws_globals.api.get('/dashboard/chart?period=' + (period === 'year' ? 'year' : 'month') + '&year=' + year + '&month=' + month, function(res2) {
+            // Только после renderDashboard — он создаёт canvas для графика
+            ws_globals.api.get('/dashboard/chart?' + query, function(res2) {
                 if (res2.error) return;
-                self.renderChart(res2.data, period);
+                self.renderChart(res2.data, self.dashboardPeriod);
             });
         });
 
-        // Загружаем предстоящие услуги (на ближайшие 2 дня)
         this.loadUpcomingServices();
+    },
+
+    monthsNominative: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+                       'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'],
+
+    monthsGenitive: ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+                     'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'],
+
+    weekdays: ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'],
+
+    // new Date('2026-08-31') читает строку как UTC и сдвигает день
+    parseYmd: function(value) {
+        var parts = String(value || '').split('-');
+        if (parts.length !== 3) return null;
+        var y = parseInt(parts[0], 10);
+        var m = parseInt(parts[1], 10);
+        var d = parseInt(parts[2], 10);
+        if (!y || !m || !d) return null;
+        return {y: y, m: m, d: d};
+    },
+
+    // Локальная дата в 'Y-m-d'; toISOString() отдаёт UTC
+    toYmd: function(date) {
+        var pad = function(n) { return String(n).padStart(2, '0'); };
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+    },
+
+    renderPeriodNav: function(data) {
+        var label = document.getElementById('period-current-label');
+        var nowBtn = document.getElementById('period-now');
+        var nextBtn = document.getElementById('period-next');
+        if (!label) return;
+
+        label.textContent = this.formatPeriodLabel(data);
+
+        // «Сейчас» нужна только если ушли от актуального периода
+        if (nowBtn) nowBtn.classList.toggle('is-visible', !data.is_current);
+        if (nextBtn) nextBtn.disabled = !!data.is_current;
+    },
+
+    formatPeriodLabel: function(data) {
+        var range = data && data.date_range;
+        var start = this.parseYmd(range && range.start);
+        var end = this.parseYmd(range && range.end);
+        if (!start || !end) return '—';
+
+        if (data.period === 'day') {
+            var text = start.d + ' ' + this.monthsGenitive[start.m - 1] + ' ' + start.y;
+            if (data.is_current) return 'Сегодня, ' + text;
+            return text + ', ' + this.weekdays[new Date(start.y, start.m - 1, start.d).getDay()];
+        }
+        if (data.period === 'week') {
+            return this.formatSpan(start, end);
+        }
+        if (data.period === 'year') {
+            return start.y + ' год';
+        }
+        return this.monthsNominative[start.m - 1] + ' ' + start.y;
+    },
+
+    // Не дублируем общий месяц и год: "26—31 августа 2026"
+    formatSpan: function(start, end) {
+        if (start.y !== end.y) {
+            return start.d + ' ' + this.monthsGenitive[start.m - 1] + ' ' + start.y + ' — ' +
+                end.d + ' ' + this.monthsGenitive[end.m - 1] + ' ' + end.y;
+        }
+        if (start.m !== end.m) {
+            return start.d + ' ' + this.monthsGenitive[start.m - 1] + ' — ' +
+                end.d + ' ' + this.monthsGenitive[end.m - 1] + ' ' + end.y;
+        }
+        return start.d + '—' + end.d + ' ' + this.monthsGenitive[start.m - 1] + ' ' + start.y;
+    },
+
+    openPeriodPicker: function() {
+        var modal = document.getElementById('period-picker-modal');
+        if (!modal) return;
+
+        var anchor = this.parseYmd(this.dashboardAnchor) || this.parseYmd(this.dashboardToday);
+        if (!anchor) return;
+
+        var period = this.dashboardPeriod;
+        var body = '';
+
+        if (period === 'year') {
+            body = '\
+                <div class="form-group">\
+                    <label for="picker-year">Год</label>\
+                    <input type="number" id="picker-year" min="2000" max="2100" step="1" value="' + anchor.y + '">\
+                </div>';
+        } else if (period === 'month') {
+            var options = '';
+            for (var m = 1; m <= 12; m++) {
+                options += '<option value="' + m + '"' + (m === anchor.m ? ' selected' : '') + '>' +
+                    this.monthsNominative[m - 1] + '</option>';
+            }
+            body = '\
+                <div class="form-row">\
+                    <div class="form-group">\
+                        <label for="picker-month">Месяц</label>\
+                        <select id="picker-month">' + options + '</select>\
+                    </div>\
+                    <div class="form-group">\
+                        <label for="picker-year">Год</label>\
+                        <input type="number" id="picker-year" min="2000" max="2100" step="1" value="' + anchor.y + '">\
+                    </div>\
+                </div>';
+        } else {
+            var hint = period === 'week'
+                ? 'Будет показана неделя, в которую попадает эта дата'
+                : 'Данные за выбранный день';
+            body = '\
+                <div class="form-group">\
+                    <label for="picker-date">Дата</label>\
+                    <input type="date" id="picker-date" value="' +
+                        anchor.y + '-' + String(anchor.m).padStart(2, '0') + '-' + String(anchor.d).padStart(2, '0') + '">\
+                    <div class="picker-hint">' + hint + '</div>\
+                </div>';
+        }
+
+        document.getElementById('period-picker-content').innerHTML = '\
+            <h2>Выбрать период</h2>' + body + '\
+            <div class="btn-group">\
+                <button class="btn-cancel" onclick="App.closePeriodPicker()">Отмена</button>\
+                <button class="btn-save" onclick="App.applyPeriodPicker()">Показать</button>\
+            </div>';
+
+        modal.classList.add('active');
+    },
+
+    closePeriodPicker: function() {
+        var modal = document.getElementById('period-picker-modal');
+        if (modal) modal.classList.remove('active');
+    },
+
+    applyPeriodPicker: function() {
+        var period = this.dashboardPeriod;
+        var anchor = null;
+
+        if (period === 'year') {
+            var year = parseInt(document.getElementById('picker-year').value, 10);
+            if (!year || year < 2000 || year > 2100) {
+                this.showNotify('Укажите год между 2000 и 2100');
+                return;
+            }
+            anchor = year + '-01-01';
+        } else if (period === 'month') {
+            var y = parseInt(document.getElementById('picker-year').value, 10);
+            var m = parseInt(document.getElementById('picker-month').value, 10);
+            if (!y || y < 2000 || y > 2100) {
+                this.showNotify('Укажите год между 2000 и 2100');
+                return;
+            }
+            anchor = y + '-' + String(m).padStart(2, '0') + '-01';
+        } else {
+            var date = document.getElementById('picker-date').value;
+            if (!this.parseYmd(date)) {
+                this.showNotify('Укажите дату');
+                return;
+            }
+            anchor = date;
+        }
+
+        this.dashboardAnchor = anchor;
+        this.closePeriodPicker();
+        this.loadDashboard();
     },
 
     loadUpcomingServices: function() {
@@ -251,6 +469,7 @@ var App = {
                     <div class="chart-card">\
                         <h3>📈 Динамика доходов</h3>\
                         <canvas id="incomeChart"></canvas>\
+                        <div id="incomeChartEmpty" class="chart-empty" style="display:none">Нет записей за этот период</div>\
                     </div>\
                     <div class="chart-card">\
                         <h3>🏆 По платформам</h3>\
@@ -288,51 +507,262 @@ var App = {
 
         if (this.chartInstance) {
             this.chartInstance.destroy();
+            this.chartInstance = null;
         }
 
-        var labels = data.map(function(d) { return d.label; });
-        var income = data.map(function(d) { return parseFloat(d.total_master_income); });
-        var total = data.map(function(d) { return parseFloat(d.total_price); });
+        data = data || [];
+
+        var empty = document.getElementById('incomeChartEmpty');
+        if (!data.length) {
+            canvas.style.display = 'none';
+            if (empty) empty.style.display = '';
+            return;
+        }
+        canvas.style.display = '';
+        if (empty) empty.style.display = 'none';
+
+        var isYear = period === 'year';
+
+        // Если период задевает два месяца, одного номера дня в подписи мало
+        var crossesMonths = !isYear && data.length > 1 &&
+            String(data[0].label).slice(0, 7) !== String(data[data.length - 1].label).slice(0, 7);
+
+        var labels = data.map(function(d) { return App.formatChartLabel(d.label, isYear, crossesMonths); });
+        var income = data.map(function(d) { return parseFloat(d.total_master_income) || 0; });
+        var total = data.map(function(d) { return parseFloat(d.total_price) || 0; });
+        var fullLabels = data.map(function(d) { return d.label; });
+
+        // На одной-двух точках линия выглядит нелепо, столбцы понятнее
+        var useBars = data.length <= 2;
+        var pointRadius = data.length <= 10 ? 3 : 2;
 
         this.chartInstance = new Chart(canvas, {
-            type: 'line',
+            type: useBars ? 'bar' : 'line',
             data: {
                 labels: labels,
                 datasets: [{
                     label: 'Доход мастера',
                     data: income,
                     borderColor: '#2ecc71',
-                    backgroundColor: 'rgba(46, 204, 113, 0.1)',
-                    fill: true,
-                    tension: 0.4
+                    backgroundColor: useBars ? '#2ecc71' : 'rgba(46, 204, 113, 0.1)',
+                    fill: !useBars,
+                    // monotone не даёт кривой уходить ниже нуля между точками
+                    cubicInterpolationMode: 'monotone',
+                    tension: 0.3,
+                    pointRadius: pointRadius,
+                    pointHoverRadius: 5
                 }, {
                     label: 'Общая сумма',
                     data: total,
                     borderColor: '#e94560',
-                    backgroundColor: 'rgba(233, 69, 96, 0.1)',
-                    fill: true,
-                    tension: 0.4
+                    backgroundColor: useBars ? '#e94560' : 'rgba(233, 69, 96, 0.1)',
+                    fill: !useBars,
+                    cubicInterpolationMode: 'monotone',
+                    tension: 0.3,
+                    pointRadius: pointRadius,
+                    pointHoverRadius: 5
                 }]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
                 plugins: {
                     legend: {
                         labels: { color: '#e0e0e0' }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            // В подсказке — полная дата, на оси остаётся короткая
+                            title: function(items) {
+                                var raw = fullLabels[items[0].dataIndex];
+                                return isYear ? raw : ws_globals.formatDate(raw);
+                            },
+                            label: function(item) {
+                                return item.dataset.label + ': ' + ws_globals.formatMoney(item.parsed.y);
+                            }
+                        }
                     }
                 },
                 scales: {
                     x: {
-                        ticks: { color: '#a0a0b0' },
+                        ticks: {
+                            color: '#a0a0b0',
+                            autoSkip: true,
+                            maxRotation: 0,
+                            maxTicksLimit: isYear ? 12 : 16
+                        },
                         grid: { color: '#2a2a4a' }
                     },
                     y: {
+                        beginAtZero: true,
                         ticks: { color: '#a0a0b0' },
                         grid: { color: '#2a2a4a' }
                     }
                 }
             }
+        });
+    },
+
+    monthsShort: ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
+
+    // 2026-08 -> "авг"; 2026-08-05 -> "5" либо "5 авг"
+    formatChartLabel: function(label, isYear, withMonth) {
+        if (!label) return '';
+        var parts = String(label).split('-');
+
+        if (isYear) {
+            return this.monthsShort[parseInt(parts[1], 10) - 1] || label;
+        }
+        if (parts.length !== 3) return label;
+
+        var day = String(parseInt(parts[2], 10));
+        return withMonth ? day + ' ' + (this.monthsShort[parseInt(parts[1], 10) - 1] || '') : day;
+    },
+
+    showReportModal: function() {
+        var modal = document.getElementById('report-modal');
+        if (!modal) return;
+
+        var today = new Date();
+        var pad = function(n) { return String(n).padStart(2, '0'); };
+        var todayStr = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-' + pad(today.getDate());
+        var monthStart = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-01';
+
+        document.getElementById('report-modal-content').innerHTML = '\
+            <h2>📥 Отчёт по доходам</h2>\
+            <div class="form-row">\
+                <div class="form-group">\
+                    <label for="report-date-from">Дата с</label>\
+                    <input type="date" id="report-date-from" value="' + monthStart + '" onchange="App.loadReportPreview()">\
+                </div>\
+                <div class="form-group">\
+                    <label for="report-date-to">Дата по</label>\
+                    <input type="date" id="report-date-to" value="' + todayStr + '" onchange="App.loadReportPreview()">\
+                </div>\
+            </div>\
+            <div class="form-row">\
+                <div class="form-group">\
+                    <label for="report-status">Статус записей</label>\
+                    <select id="report-status" onchange="App.loadReportPreview()">\
+                        <option value="all" selected>Все</option>\
+                        <option value="active">Активные</option>\
+                        <option value="clarification">Уточнение</option>\
+                        <option value="completed">Завершённые</option>\
+                    </select>\
+                </div>\
+            </div>\
+            <div class="report-preview" id="report-preview">\
+                <div style="text-align:center;padding:20px;color:var(--text-secondary)">Загрузка...</div>\
+            </div>\
+            <div class="btn-group">\
+                <button class="btn-cancel" onclick="App.hideReportModal()">Закрыть</button>\
+                <button class="btn-save" id="report-export-btn" onclick="App.exportReport()">📥 Скачать Excel</button>\
+            </div>';
+
+        modal.classList.add('active');
+        this.loadReportPreview();
+    },
+
+    hideReportModal: function() {
+        var modal = document.getElementById('report-modal');
+        if (modal) modal.classList.remove('active');
+    },
+
+    // Одна и та же строка для предпросмотра и для выгрузки
+    buildReportQuery: function() {
+        var from = document.getElementById('report-date-from').value;
+        var to = document.getElementById('report-date-to').value;
+        var status = document.getElementById('report-status').value;
+
+        if (!from || !to) {
+            this.showNotify('Укажите начало и конец периода');
+            return null;
+        }
+        if (from > to) {
+            this.showNotify('Дата начала не может быть позже даты окончания');
+            return null;
+        }
+
+        return '?date_from=' + from + '&date_to=' + to + '&status=' + status;
+    },
+
+    loadReportPreview: function() {
+        var preview = document.getElementById('report-preview');
+        if (!preview) return;
+
+        var query = this.buildReportQuery();
+        if (!query) {
+            preview.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">Укажите корректный период</div>';
+            return;
+        }
+
+        var self = this;
+        preview.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">Загрузка...</div>';
+
+        ws_globals.api.get('/reports/income' + query, function(res) {
+            if (res.error) {
+                preview.innerHTML = '<div style="text-align:center;padding:20px;color:var(--accent)">Не удалось получить данные</div>';
+                return;
+            }
+            self.renderReportPreview(res.data);
+        });
+    },
+
+    renderReportPreview: function(data) {
+        var preview = document.getElementById('report-preview');
+        if (!preview) return;
+
+        var netColor = (data.net_master_income || 0) >= 0 ? 'var(--success)' : 'var(--accent)';
+        var rangeText = ws_globals.formatDate(data.date_range.start) + ' — ' +
+            ws_globals.formatDate(data.date_range.end) + ' (' + data.days_in_range + ' дн.)';
+
+        var rows = [
+            ['Записей', data.total_records],
+            ['Общая сумма', ws_globals.formatMoney(data.total_price)],
+            ['Доход мастера', ws_globals.formatMoney(data.total_master_income)],
+            ['Расходы мастера', ws_globals.formatMoney(data.total_expenses)],
+            ['Средний чек', ws_globals.formatMoney(data.avg_price_per_record)]
+        ];
+
+        var html = '\
+            <div class="report-preview-range">' + rangeText + '</div>\
+            <table class="report-preview-table">\
+                <tbody>';
+
+        rows.forEach(function(row) {
+            html += '<tr><td>' + row[0] + '</td><td>' + row[1] + '</td></tr>';
+        });
+
+        html += '\
+                    <tr class="report-preview-total">\
+                        <td>Чистый доход мастера</td>\
+                        <td style="color:' + netColor + '">' + ws_globals.formatMoney(data.net_master_income) + '</td>\
+                    </tr>\
+                </tbody>\
+            </table>\
+            <div class="report-preview-hint">В файле Excel три листа: «Сводка» (итоги, динамика' +
+            (data.group_by === 'month' ? ' по месяцам' : ' по дням') + ', разбивки), «Записи» (детализация с фильтрами) и «Расходы».</div>';
+
+        preview.innerHTML = html;
+    },
+
+    exportReport: function() {
+        var query = this.buildReportQuery();
+        if (!query) return;
+
+        var btn = document.getElementById('report-export-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Готовим файл...';
+        }
+
+        ws_globals.api.download('/reports/income/export' + query, function(ok) {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '📥 Скачать Excel';
+            }
+            if (ok) App.showNotify('Отчёт выгружен', 'success');
         });
     },
 
@@ -381,26 +811,36 @@ var App = {
             return;
         }
 
-        // Sort: records without date first, then ascending by date
-        records.sort(function(a, b) {
-            var aHasDate = a.record_date ? 1 : 0;
-            var bHasDate = b.record_date ? 1 : 0;
-            // Records without date come first
-            if (aHasDate !== bHasDate) {
-                return aHasDate - bHasDate;
-            }
-            // Both have dates — sort ascending
-            if (a.record_date && b.record_date) {
-                if (a.record_date < b.record_date) return -1;
-                if (a.record_date > b.record_date) return 1;
-                // Same date — sort by time ascending
+        // Завершённые — свежие сверху (по убыванию даты).
+        // Активные — сначала без даты, затем по возрастанию (ближайшие впереди).
+        if (this.recordsStatusFilter === 'completed') {
+            records.sort(function(a, b) {
+                var aDate = a.record_date || '';
+                var bDate = b.record_date || '';
+                if (aDate !== bDate) return aDate < bDate ? 1 : -1;
                 var aTime = a.record_time || '';
                 var bTime = b.record_time || '';
-                if (aTime < bTime) return -1;
-                if (aTime > bTime) return 1;
-            }
-            return 0;
-        });
+                if (aTime !== bTime) return aTime < bTime ? 1 : -1;
+                return 0;
+            });
+        } else {
+            records.sort(function(a, b) {
+                var aHasDate = a.record_date ? 1 : 0;
+                var bHasDate = b.record_date ? 1 : 0;
+                if (aHasDate !== bHasDate) {
+                    return aHasDate - bHasDate;
+                }
+                if (a.record_date && b.record_date) {
+                    if (a.record_date < b.record_date) return -1;
+                    if (a.record_date > b.record_date) return 1;
+                    var aTime = a.record_time || '';
+                    var bTime = b.record_time || '';
+                    if (aTime < bTime) return -1;
+                    if (aTime > bTime) return 1;
+                }
+                return 0;
+            });
+        }
 
         var statusLabels = {
             'active': 'Активная',
@@ -447,7 +887,7 @@ var App = {
                 var types = typesRes.data || [];
                 var platforms = platRes.data || [];
 
-                // Build a lookup of selected piercing type IDs for editing
+                // Какие типы уже выбраны — нужно при редактировании
                 var selectedPiercingIds = {};
                 if (recordData && recordData.items) {
                     recordData.items.forEach(function(item) {
@@ -530,7 +970,7 @@ var App = {
 
                 modal.classList.add('active');
 
-                // Toggle quantity input when checkbox is clicked
+                // Поле количества активно только у отмеченных типов
                 document.querySelectorAll('.piercing-items-list input[type="checkbox"]').forEach(function(cb) {
                     cb.addEventListener('change', function() {
                         var qty = document.querySelector('.piercing-qty[data-type-id="' + this.value + '"]');
@@ -563,7 +1003,7 @@ var App = {
         if (!clientName) { alert('Введите имя клиента'); return; }
         if (items.length === 0) { alert('Выберите хотя бы один вид пирсинга'); return; }
 
-        // Auto-set status: clarification if no date+time, active if both present
+        // Есть дата и время — активная, иначе на уточнении
         var status = (recordDate && recordTime) ? 'active' : 'clarification';
 
         var data = {
@@ -634,7 +1074,7 @@ var App = {
             };
             var statusText = statusLabels[r.status] || '';
 
-            // Build status action buttons — only "Завершить" for active/clarification
+            // Кнопка смены статуса зависит от текущего
             var statusActionsHtml = '';
             if (r.status === 'active' || r.status === 'clarification') {
                 statusActionsHtml = '\
@@ -727,7 +1167,7 @@ var App = {
         if (!content) return;
         content.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-secondary)">Загрузка...</div>';
 
-        fetch('/app/views/tabs/' + tab + '.php')
+        fetch('/app/views/tabs/' + tab + '.php' + this.buildQuery())
             .then(function(r) { return r.text(); })
             .then(function(html) {
                 content.innerHTML = html;
@@ -1162,7 +1602,7 @@ var App = {
     },
 
     // ============================================================
-    // Master Expenses
+    // Расходы мастера
     // ============================================================
 
     loadExpenses: function() {
@@ -1335,7 +1775,7 @@ var App = {
     },
 
     // ============================================================
-    // Combined Settings (периоды цен + настройки мастера)
+    // Настройки: периоды цен + процент мастера
     // ============================================================
 
     loadSettings: function() {
@@ -1417,7 +1857,7 @@ var App = {
     },
 
     // ============================================================
-    // Master Settings (процент мастера) — сохранение
+    // Сохранение процента мастера
     // ============================================================
 
     saveMasterSettings: function() {
@@ -1446,13 +1886,13 @@ var App = {
     },
 
     // ============================================================
-    // Confirm modal (replaces browser confirm())
+    // Модалка подтверждения вместо confirm()
     // ============================================================
 
     showConfirmModal: function(text, onConfirm) {
         var modal = document.getElementById('confirm-modal');
         if (!modal) {
-            // Recreate if wiped by body.innerHTML
+            // Пересоздаём, если её снесло присваиванием body.innerHTML
             var confirmHtml = '\
                 <div class="modal-overlay" id="confirm-modal">\
                     <div class="modal-wrapper">\
@@ -1487,7 +1927,7 @@ var App = {
     },
 
     // ============================================================
-    // Utility: escape HTML to prevent XSS
+    // Экранирование HTML от XSS
     // ============================================================
 
     escapeHtml: function(str) {
@@ -1498,7 +1938,7 @@ var App = {
     },
 
     // ============================================================
-    // Toast notification
+    // Всплывающие уведомления
     // ============================================================
 
     showNotify: function(message, type) {

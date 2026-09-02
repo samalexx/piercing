@@ -1,5 +1,9 @@
 <?php
-// Принудительный запрет кеширования
+require __DIR__ . '/app/inc/assets.php';
+
+$build = ws_build();
+
+// Сам index.php не кешируем — из него приходят адреса статики
 header('Cache-Control: no-cache, no-store, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 header('Expires: Wed, 11 Jan 1984 05:00:00 GMT');
@@ -10,15 +14,16 @@ header('Expires: Wed, 11 Jan 1984 05:00:00 GMT');
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Soroush Dashboard</title>
 
-    <!-- Custom dark theme -->
-    <link rel="stylesheet" href="app/css/app.css">
+    <!-- Тёмная тема -->
+    <link rel="stylesheet" href="<?= ws_asset('app/css/app.css') ?>">
 
-    <!-- Chart.js for modern charts -->
+    <!-- Графики -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 
-    <!-- App -->
-    <script src="app/js/init.js"></script>
-    <script src="app/js/app.js"></script>
+    <!-- Приложение -->
+    <script>window.WS_BUILD = <?= json_encode($build) ?>;</script>
+    <script src="<?= ws_asset('app/js/init.js') ?>"></script>
+    <script src="<?= ws_asset('app/js/app.js') ?>"></script>
 </head>
 <body></body>
 </html>

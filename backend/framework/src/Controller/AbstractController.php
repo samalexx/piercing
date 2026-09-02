@@ -7,8 +7,8 @@ use Symfony\Component\HttpFoundation\Request;
 
 abstract class AbstractController
 {
-    // Меняй это число при каждом деплое новых фич на фронтенде
-    const APP_VERSION = 2;
+    // Кеш фронтенда сбрасывается сам через ?v=<хеш>, вручную поднимать не нужно
+    const APP_VERSION = 5;
 
     protected function json(mixed $data, int $status = 200): JsonResponse
     {

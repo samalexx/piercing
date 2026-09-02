@@ -48,6 +48,33 @@ RewriteCond %{REQUEST_FILENAME} !-d
 
 # Всё остальное — на index.php
 RewriteRule ^(.*)$ index.php [L]
+
+# css/js идут с ?v=<хеш>, поэтому их можно кешировать надолго
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 1 year"
+    ExpiresByType application/javascript "access plus 1 year"
+    ExpiresByType text/javascript "access plus 1 year"
+    ExpiresByType image/svg+xml "access plus 1 month"
+    ExpiresByType image/png "access plus 1 month"
+    ExpiresByType image/jpeg "access plus 1 month"
+    ExpiresByType image/webp "access plus 1 month"
+</IfModule>
+
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+
+    # Всегда с сервера, иначе браузер не узнает про новую статику
+    <FilesMatch "^(index|build)\.php$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+    </FilesMatch>
+
+    <FilesMatch "sw\.js$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+    </FilesMatch>
+</IfModule>
 HTACCESS
 # Удаляем пустые и лишние папки из фронтенда
 rm -rf "$DIST/ext" 2>/dev/null || true

@@ -48,6 +48,38 @@ docker-compose up -d
 2. `cd backend && composer install --no-dev`
 3. Импортировать `db/init/example.sql` в свою БД
 
+### Обновление фронтенда у пользователей
+
+Кеш чистить не нужно — статика подключается с версией от содержимого файла:
+
+```html
+<link rel="stylesheet" href="app/css/app.css?v=4a14aaf722">
+```
+
+Поменяли файл — поменялся URL — браузер качает заново. `index.php` отдаётся
+с `no-store`, css/js кешируются на год (правила в корневом `.htaccess`,
+его создаёт `deploy.sh`). Хеши считает [`app/inc/assets.php`](frontend/app/inc/assets.php).
+
+Открытые вкладки раз в 5 минут и при возврате на вкладку проверяют `/build.php`
+и перезагружаются, если вышла новая версия.
+
+Для nginx правила такие:
+
+```nginx
+location ~* \.(css|js)$ {
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+}
+
+location ~ ^/(index|build)\.php$ {
+    add_header Cache-Control "no-cache, no-store, must-revalidate";
+}
+
+location = /app/sw.js {
+    add_header Cache-Control "no-cache, no-store, must-revalidate";
+}
+```
+
 ## Создание пользователя
 
 ```bash

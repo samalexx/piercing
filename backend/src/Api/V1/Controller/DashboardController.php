@@ -13,18 +13,9 @@ class DashboardController extends AbstractController
     {
         try { $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
 
-        $period = $request->query->get('period', 'month');
-        $date = $request->query->get('date', date('Y-m-d'));
+        $period = $this->resolvePeriod($request);
         $today = date('Y-m-d');
-
-        $dateRanges = [
-            'day'   => ['start' => $date, 'end' => $date],
-            'week'  => ['start' => date('Y-m-d', strtotime('monday this week', strtotime($date))), 'end' => date('Y-m-d', strtotime('sunday this week', strtotime($date)))],
-            'month' => ['start' => date('Y-m-01', strtotime($date)), 'end' => date('Y-m-t', strtotime($date))],
-            'year'  => ['start' => date('Y-01-01', strtotime($date)), 'end' => date('Y-12-31', strtotime($date))],
-        ];
-
-        $range = $dateRanges[$period] ?? $dateRanges['month'];
+        $range = $this->resolveRange($period, $this->resolveAnchorDate($request, $today));
 
         $db = Database::connect();
 
@@ -41,7 +32,7 @@ class DashboardController extends AbstractController
         $stmt->execute([':start' => $range['start'], ':end' => $range['end'], ':today' => $today]);
         $metrics = $stmt->fetch();
 
-        // Get total expenses for the period
+        // Расходы за период
         $stmtExp = $db->prepare('
             SELECT COALESCE(SUM(amount), 0) as total_expenses
             FROM master_expenses
@@ -82,6 +73,9 @@ class DashboardController extends AbstractController
         return $this->success([
             'period'               => $period,
             'date_range'           => $range,
+            // Дату берём с сервера: у клиента может быть другой часовой пояс
+            'today'                => $today,
+            'is_current'           => $this->isCurrentRange($range, $today),
             'total_records'        => (int)$metrics['total_records'],
             'total_price'          => (float)$metrics['total_price'],
             'total_master_income'  => $totalMasterIncome,
@@ -97,12 +91,18 @@ class DashboardController extends AbstractController
     {
         try { $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
 
-        $period = $request->query->get('period', 'month');
-        $year = (int)$request->query->get('year', (int)date('Y'));
-        $month = (int)$request->query->get('month', (int)date('m'));
+        $period = $this->resolvePeriod($request);
         $today = date('Y-m-d');
+        $range = $this->resolveRange($period, $this->resolveAnchorDate($request, $today));
+
+        // Будущие даты не запрашиваем — там заведомо нули
+        $end = min($range['end'], $today);
+        if ($range['start'] > $end) {
+            return $this->success([]);
+        }
 
         $db = Database::connect();
+        $bindings = [':start' => $range['start'], ':end' => $end];
 
         if ($period === 'year') {
             $stmt = $db->prepare('
@@ -112,12 +112,12 @@ class DashboardController extends AbstractController
                     COALESCE(SUM(total_price), 0) as total_price,
                     COALESCE(SUM(total_master_income), 0) as total_master_income
                 FROM records
-                WHERE YEAR(record_date) = :year
-                  AND record_date <= :today
+                WHERE record_date BETWEEN :start AND :end
                 GROUP BY DATE_FORMAT(record_date, "%Y-%m")
                 ORDER BY label ASC
             ');
-            $stmt->execute([':year' => $year, ':today' => $today]);
+            $stmt->execute($bindings);
+            $labels = $this->monthLabels($range['start'], $end);
         } else {
             $stmt = $db->prepare('
                 SELECT
@@ -126,15 +126,158 @@ class DashboardController extends AbstractController
                     COALESCE(SUM(total_price), 0) as total_price,
                     COALESCE(SUM(total_master_income), 0) as total_master_income
                 FROM records
-                WHERE YEAR(record_date) = :year AND MONTH(record_date) = :month
-                  AND record_date <= :today
+                WHERE record_date BETWEEN :start AND :end
                 GROUP BY record_date
                 ORDER BY label ASC
             ');
-            $stmt->execute([':year' => $year, ':month' => $month, ':today' => $today]);
+            $stmt->execute($bindings);
+            $labels = $this->dayLabels($range['start'], $end);
         }
 
-        return $this->success($stmt->fetchAll());
+        return $this->success($this->fillGaps($labels, $stmt->fetchAll()));
+    }
+
+    private function resolvePeriod(Request $request): string
+    {
+        $period = (string)$request->query->get('period', 'month');
+
+        return in_array($period, ['day', 'week', 'month', 'year'], true) ? $period : 'month';
+    }
+
+    /**
+     * Пусто или мусор — берём сегодня, чтобы дашборд открывался на актуальных
+     * данных. year/month остались для совместимости со старым фронтендом.
+     */
+    private function resolveAnchorDate(Request $request, string $today): string
+    {
+        $date = trim((string)$request->query->get('date', ''));
+        if ($this->isValidDate($date)) {
+            return $date;
+        }
+
+        $year = (int)$request->query->get('year', 0);
+        $month = (int)$request->query->get('month', 0);
+        if ($year >= 1970 && $month >= 1 && $month <= 12) {
+            return sprintf('%04d-%02d-01', $year, $month);
+        }
+        if ($year >= 1970) {
+            return sprintf('%04d-01-01', $year);
+        }
+
+        return $today;
+    }
+
+    /**
+     * @return array{start: string, end: string}
+     */
+    private function resolveRange(string $period, string $date): array
+    {
+        $ts = strtotime($date);
+
+        return match ($period) {
+            'day'  => ['start' => $date, 'end' => $date],
+            'week' => [
+                'start' => date('Y-m-d', strtotime('monday this week', $ts)),
+                'end'   => date('Y-m-d', strtotime('sunday this week', $ts)),
+            ],
+            'year' => ['start' => date('Y-01-01', $ts), 'end' => date('Y-12-31', $ts)],
+            default => ['start' => date('Y-m-01', $ts), 'end' => date('Y-m-t', $ts)],
+        };
+    }
+
+    // По этому флагу фронтенд решает, показывать ли кнопку «Сейчас»
+    private function isCurrentRange(array $range, string $today): bool
+    {
+        return $range['start'] <= $today && $today <= $range['end'];
+    }
+
+    private function isValidDate(string $date): bool
+    {
+        $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+
+        return $d !== false && $d->format('Y-m-d') === $date;
+    }
+
+    /**
+     * Ставит нули в дни без записей, иначе Chart.js соединит 5-е и 10-е
+     * прямой линией, будто между ними был доход.
+     *
+     * @param string[] $labels подписи по возрастанию
+     * @param array<int, array> $rows строки из БД, только непустые периоды
+     */
+    private function fillGaps(array $labels, array $rows): array
+    {
+        $byLabel = [];
+        foreach ($rows as $row) {
+            $byLabel[(string)$row['label']] = $row;
+        }
+
+        $series = [];
+        foreach ($labels as $label) {
+            $row = $byLabel[$label] ?? null;
+            $series[] = [
+                'label'               => $label,
+                'count'               => $row ? (int)$row['count'] : 0,
+                'total_price'         => $row ? (float)$row['total_price'] : 0.0,
+                'total_master_income' => $row ? (float)$row['total_master_income'] : 0.0,
+            ];
+        }
+
+        // Страховка: запись вне диапазона не выбрасываем
+        foreach ($rows as $row) {
+            if (!in_array((string)$row['label'], $labels, true)) {
+                $series[] = [
+                    'label'               => (string)$row['label'],
+                    'count'               => (int)$row['count'],
+                    'total_price'         => (float)$row['total_price'],
+                    'total_master_income' => (float)$row['total_master_income'],
+                ];
+            }
+        }
+
+        usort($series, fn(array $a, array $b) => strcmp($a['label'], $b['label']));
+
+        return $series;
+    }
+
+    /**
+     * @return string[] дни диапазона включительно, Y-m-d
+     */
+    private function dayLabels(string $start, string $end): array
+    {
+        if ($start > $end) {
+            return [];
+        }
+
+        $labels = [];
+        $cursor = new \DateTimeImmutable($start);
+        $last = new \DateTimeImmutable($end);
+        while ($cursor <= $last) {
+            $labels[] = $cursor->format('Y-m-d');
+            $cursor = $cursor->modify('+1 day');
+        }
+
+        return $labels;
+    }
+
+    /**
+     * @return string[] месяцы диапазона включительно, Y-m
+     */
+    private function monthLabels(string $start, string $end): array
+    {
+        if ($start > $end) {
+            return [];
+        }
+
+        $labels = [];
+        $cursor = new \DateTimeImmutable(substr($start, 0, 7) . '-01');
+        $lastLabel = substr($end, 0, 7);
+        while ($cursor->format('Y-m') <= $lastLabel) {
+            $labels[] = $cursor->format('Y-m');
+            $cursor = $cursor->modify('+1 month');
+        }
+
+        return $labels;
     }
 
     function upcoming(Request $request): JsonResponse

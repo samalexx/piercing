@@ -449,11 +449,19 @@ body {
 /* ============================================================
    Period Selector
    ============================================================ */
+.period-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    margin-bottom: var(--space-lg);
+}
+
 .period-selector {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: var(--space-lg);
 }
 
 .period-btn {
@@ -479,6 +487,105 @@ body {
 .period-btn:hover:not(.active) {
     border-color: var(--accent);
     color: var(--text-primary);
+}
+
+/* Навигация по периоду: ‹ Август 2026 › + «Сейчас» */
+.period-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.period-nav-btn,
+.period-nav-current,
+.period-now-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: var(--fs-xs);
+    transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+
+.period-nav-btn {
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-base);
+    line-height: 1;
+    padding: 0;
+}
+
+.period-nav-btn:hover:not(:disabled),
+.period-now-btn:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+
+.period-nav-btn:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.period-nav-current {
+    padding: 5px var(--space-sm);
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+    min-width: 8ch;
+    text-align: center;
+}
+
+.period-nav-current::first-letter {
+    text-transform: uppercase;
+}
+
+.period-nav-current:hover {
+    border-color: var(--border);
+    background: var(--bg-secondary);
+}
+
+/* Показываем только когда выбран не текущий период */
+.period-now-btn {
+    display: none;
+    padding: 5px var(--space-sm);
+    border-color: var(--border);
+    white-space: nowrap;
+}
+
+.period-now-btn.is-visible {
+    display: inline-block;
+}
+
+.picker-hint {
+    margin-top: 6px;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+}
+
+@media (max-width: 560px) {
+    .period-bar {
+        justify-content: center;
+    }
+
+    .period-selector {
+        width: 100%;
+    }
+
+    .period-nav {
+        width: 100%;
+        justify-content: center;
+    }
+
+    /* Длинную подпись недели лучше перенести, чем обрезать */
+    .period-nav-current {
+        white-space: normal;
+        min-width: 0;
+        flex: 0 1 auto;
+    }
 }
 
 /* ============================================================
@@ -585,6 +692,16 @@ body {
 .chart-card canvas {
     max-height: 300px;
     max-width: 100%;
+}
+
+.chart-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 160px;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    text-align: center;
 }
 
 @container charts (max-width: 700px) {
@@ -1045,12 +1162,60 @@ body {
     }
 }
 
+/* Предпросмотр отчёта в модалке */
+.report-preview {
+    margin-top: var(--space-md);
+    padding: var(--space-md);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.report-preview-range {
+    margin-bottom: var(--space-sm);
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    text-align: center;
+}
+
+.report-preview-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.report-preview-table td {
+    padding: 6px 0;
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border);
+}
+
+.report-preview-table td:last-child {
+    text-align: right;
+    color: var(--text-primary);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.report-preview-table .report-preview-total td {
+    border-bottom: none;
+    padding-top: var(--space-sm);
+    color: var(--text-primary);
+    font-weight: 700;
+}
+
+.report-preview-hint {
+    margin-top: var(--space-sm);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    line-height: 1.4;
+}
+
 /* Confirm modal */
 .confirm-modal {
     max-width: 400px;
     margin: 0 auto;
 }
-
 .btn-danger {
     padding: var(--space-sm) var(--space-md);
     background: #e74c3c;

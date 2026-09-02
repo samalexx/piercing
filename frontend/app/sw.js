@@ -1,34 +1,28 @@
-// Service Worker v2 — принудительное обновление кеша
-const CACHE_NAME = 'piercing-cache-v2';
+// Кеш держится на версиях в URL, воркер только чистит старые кеши
+const CACHE_PREFIX = 'piercing-cache-';
 
-// При установке — сразу активируемся, не ждём закрытия вкладок
-self.addEventListener('install', function(event) {
+self.addEventListener('install', function() {
     self.skipWaiting();
 });
 
-// При активации — удаляем все старые кеши
 self.addEventListener('activate', function(event) {
     event.waitUntil(
-        caches.keys().then(function(cacheNames) {
-            return Promise.all(
-                cacheNames.map(function(name) {
-                    if (name !== CACHE_NAME) {
-                        return caches.delete(name);
-                    }
-                })
-            );
+        caches.keys().then(function(names) {
+            return Promise.all(names.map(function(name) {
+                if (name.indexOf(CACHE_PREFIX) === 0) {
+                    return caches.delete(name);
+                }
+            }));
         }).then(function() {
-            // Немедленно захватываем контроль над всеми вкладками
             return self.clients.claim();
         })
     );
 });
 
-// Всегда загружаем с сервера, не используем кеш
-self.addEventListener('fetch', function(event) {
-    event.respondWith(
-        fetch(event.request).catch(function() {
-            return caches.match(event.request);
-        })
-    );
+// Обработчика fetch нет специально — пусть браузер ходит в сеть сам
+
+self.addEventListener('message', function(event) {
+    if (event.data && event.data.action === 'skipWaiting') {
+        self.skipWaiting();
+    }
 });

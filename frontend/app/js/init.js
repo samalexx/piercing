@@ -1,33 +1,16 @@
-// Service Worker — принудительное обновление кеша при новом деплое
+// Воркер нужен только чтобы удалить кеши от старых версий приложения
 if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/app/sw.js').then(function(reg) {
-        // Если есть ожидающий worker — значит вышла новая версия
-        if (reg.waiting) {
-            reg.waiting.postMessage({action: 'skipWaiting'});
-            window.location.reload();
-        }
-        // Слушаем новых workers
-        reg.addEventListener('updatefound', function() {
-            var newWorker = reg.installing;
-            newWorker.addEventListener('statechange', function() {
-                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                    newWorker.postMessage({action: 'skipWaiting'});
-                    window.location.reload();
-                }
-            });
-        });
-    }).catch(function() {
-        // Service Worker не поддерживается — игнорируем
-    });
-    // При активации нового worker — перезагружаем страницу
-    navigator.serviceWorker.addEventListener('controllerchange', function() {
-        window.location.reload();
+    navigator.serviceWorker.register('/app/sw.js').catch(function() {
+        // Не поддерживается — ничего страшного
     });
 }
 
 var ws_globals = {};
 
 ws_globals.apiBase = '/api/v1';
+
+// Хеш сборки, проставлен в index.php
+ws_globals.build = window.WS_BUILD || null;
 
 ws_globals.currentUser = null;
 
@@ -83,6 +66,64 @@ ws_globals.api = {
 
     del: function(path, callback) {
         this.request('DELETE', path, null, callback);
+    },
+
+    // Токен нельзя передать через <a href>, поэтому качаем blob вручную
+    download: function(path, callback) {
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', ws_globals.apiBase + path, true);
+        xhr.responseType = 'blob';
+
+        if (ws_globals.token) {
+            xhr.setRequestHeader('Authorization', 'Bearer ' + ws_globals.token);
+        }
+
+        var done = function(ok, message) {
+            if (!ok && typeof App !== 'undefined' && typeof App.showNotify === 'function') {
+                App.showNotify(message || 'Не удалось выгрузить отчёт');
+            }
+            if (callback) callback(ok, message);
+        };
+
+        xhr.onload = function() {
+            if (xhr.status < 200 || xhr.status >= 300) {
+                // Вместо файла пришёл JSON с ошибкой — достаём текст из blob
+                var reader = new FileReader();
+                reader.onload = function() {
+                    var message = 'Не удалось выгрузить отчёт';
+                    try {
+                        var parsed = JSON.parse(reader.result || '{}');
+                        if (parsed.message) message = parsed.message;
+                    } catch (e) {}
+                    done(false, message);
+                };
+                reader.onerror = function() { done(false); };
+                reader.readAsText(xhr.response);
+                return;
+            }
+
+            var filename = 'report.xlsx';
+            var disposition = xhr.getResponseHeader('Content-Disposition') || '';
+            var match = disposition.match(/filename="?([^"]+)"?/);
+            if (match) filename = match[1];
+
+            var url = URL.createObjectURL(xhr.response);
+            var link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+
+            done(true);
+        };
+
+        xhr.onerror = function() {
+            done(false, 'Ошибка сети');
+        };
+
+        xhr.send(null);
     }
 };
 
@@ -101,7 +142,43 @@ ws_globals.formatDate = function(dateStr) {
     return d.toLocaleDateString('ru-RU');
 };
 
-// Global error handler — shows toast for unhandled JS errors
+// Раз в 5 минут и при возврате на вкладку проверяем, не вышла ли новая версия
+ws_globals.watchBuild = function() {
+    if (!ws_globals.build) return;
+
+    var CHECK_INTERVAL = 5 * 60 * 1000;
+    var reloading = false;
+
+    var check = function() {
+        if (reloading || document.hidden) return;
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', '/build.php', true);
+        xhr.onload = function() {
+            if (xhr.status !== 200) return;
+            var build;
+            try {
+                build = JSON.parse(xhr.responseText || '{}').build;
+            } catch (e) {
+                return;
+            }
+            if (build && build !== ws_globals.build) {
+                reloading = true;
+                window.location.reload();
+            }
+        };
+        xhr.send(null);
+    };
+
+    setInterval(check, CHECK_INTERVAL);
+    document.addEventListener('visibilitychange', function() {
+        if (!document.hidden) check();
+    });
+};
+
+ws_globals.watchBuild();
+
+// Тост на любую необработанную ошибку JS
 window.onerror = function(msg, url, line, col, err) {
     if (typeof App !== 'undefined' && typeof App.showNotify === 'function') {
         App.showNotify('Произошла ошибка');
