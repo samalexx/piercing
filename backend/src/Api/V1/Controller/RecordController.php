@@ -9,6 +9,81 @@ use App\Config\Database;
 
 class RecordController extends AbstractController
 {
+    private const CONSENT_OPTIONS = [null, 'not_required', 'written', 'in_person'];
+
+    // Проверяем по сохранённой стоимости после скидки, в той же транзакции.
+    private function savePayments(\PDO $db, int $id, array $data, bool $completing = false): void
+    {
+        $stmt = $db->prepare('SELECT status, total_price, prepayment_status, prepayment, prepayment_method, payment_method, second_payment_method, second_payment_amount
+                              FROM records WHERE id = ? FOR UPDATE');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new \InvalidArgumentException('Запись не найдена');
+        }
+
+        $values = array_replace($row, array_intersect_key($data, array_flip([
+            'prepayment', 'prepayment_status', 'prepayment_method', 'payment_method', 'second_payment_method', 'second_payment_amount'
+        ])));
+        $advance = self::cents($values['prepayment']);
+        $policy = $advance && $row['status'] === 'cancelled' ? $values['prepayment_status'] : null;
+        if ($advance && $row['prepayment_status'] === 'refunded' && !isset($data['prepayment_status'])) {
+            $policy = 'refunded';
+        }
+        $historicalRefund = $policy === 'refunded' && $row['prepayment_status'] === 'refunded';
+        if (!$historicalRefund && !in_array($policy, [null, 'refundable', 'non_refundable'], true)) {
+            throw new \InvalidArgumentException('Неизвестный статус предоплаты');
+        }
+        if ($row['status'] === 'cancelled' && $advance && !$policy) {
+            throw new \InvalidArgumentException('Укажите, что происходит с предоплатой');
+        }
+        $balance = self::cents($row['total_price']) - ($policy === 'refunded' ? 0 : $advance);
+        $second = self::cents($values['second_payment_amount']);
+        if ($balance < 0) {
+            throw new \InvalidArgumentException('Предоплата больше стоимости услуг после скидки');
+        }
+        foreach (['prepayment_method', 'payment_method', 'second_payment_method'] as $field) {
+            if (!in_array($values[$field], [null, 'cash', 'transfer'], true)) {
+                throw new \InvalidArgumentException('Неизвестный способ оплаты');
+            }
+        }
+        if ($advance && !$values['prepayment_method']) {
+            throw new \InvalidArgumentException('Выберите способ предоплаты');
+        }
+        if ($completing && $balance > 0 && !$values['payment_method']) {
+            throw new \InvalidArgumentException('Выберите способ оплаты для завершения');
+        }
+        if ($second || $values['second_payment_method']) {
+            if (!$second || $second >= $balance) {
+                throw new \InvalidArgumentException('Обе части оплаты должны быть больше нуля');
+            }
+            if (!$values['payment_method'] || !$values['second_payment_method']
+                || $values['second_payment_method'] === $values['payment_method']) {
+                throw new \InvalidArgumentException('Выберите два разных способа оплаты');
+            }
+        }
+        $stmt = $db->prepare('UPDATE records SET prepayment = ?, prepayment_status = ?, prepayment_method = ?, payment_method = ?,
+                              second_payment_method = ?, second_payment_amount = ? WHERE id = ?');
+        $stmt->execute([
+            $values['prepayment'],
+            $policy,
+            $advance ? $values['prepayment_method'] : null,
+            $balance ? $values['payment_method'] : null,
+            $values['second_payment_method'],
+            $values['second_payment_amount'],
+            $id,
+        ]);
+    }
+
+    private static function cents(mixed $value): int
+    {
+        if ((!is_string($value) && !is_int($value) && !is_float($value))
+            || !preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', (string)$value)) {
+            throw new \InvalidArgumentException('Введите неотрицательную сумму с точностью до копеек');
+        }
+        return (int)round((float)$value * 100);
+    }
+
     function list(Request $request): JsonResponse
     {
         try { $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
@@ -22,9 +97,10 @@ class RecordController extends AbstractController
         $sql = '
             SELECT r.id, r.client_name, r.description, r.record_date, r.record_time,
                    r.platform_id, p.name as platform_name, r.platform_user,
-                   r.total_price, r.total_master_income,
+                   r.total_price, r.total_master_income, r.prepayment_status, r.prepayment, r.prepayment_method, r.payment_method,
+                   r.second_payment_method, r.second_payment_amount,
                    r.pricing_period_id, pp.name as period_name,
-                   r.status, r.created_at
+                   r.status, r.parent_consent, r.created_at
             FROM records r
             LEFT JOIN platforms p ON p.id = r.platform_id
             LEFT JOIN pricing_periods pp ON pp.id = r.pricing_period_id
@@ -36,9 +112,9 @@ class RecordController extends AbstractController
             $sql .= ' AND r.status IN (:status_active, :status_clarification)';
             $bindings[':status_active'] = 'active';
             $bindings[':status_clarification'] = 'clarification';
-        } elseif ($status === 'completed') {
+        } elseif (in_array($status, ['completed', 'cancelled'], true)) {
             $sql .= ' AND r.status = :status';
-            $bindings[':status'] = 'completed';
+            $bindings[':status'] = $status;
         }
 
         if ($dateFrom) {
@@ -63,7 +139,7 @@ class RecordController extends AbstractController
         foreach ($records as &$record) {
             $stmt = $db->prepare('
                 SELECT ri.id, ri.piercing_type_id, ri.quantity, pt.name as piercing_type_name,
-                       ri.price_snapshot, ri.master_percentage_snapshot
+                       ri.price_snapshot
                 FROM record_items ri
                 JOIN piercing_types pt ON pt.id = ri.piercing_type_id
                 WHERE ri.record_id = :record_id
@@ -81,6 +157,9 @@ class RecordController extends AbstractController
         try { $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
 
         $data = $this->getJson($request);
+        if (!in_array($data['parent_consent'] ?? null, self::CONSENT_OPTIONS, true)) {
+            return $this->error('Неизвестный вариант согласия родителя', 422);
+        }
         $missing = validateRequired($data, ['client_name', 'items']);
         if (fill($missing)) return $this->error('Missing fields: ' . implode(', ', $missing));
 
@@ -89,15 +168,6 @@ class RecordController extends AbstractController
         }
 
         $db = Database::connect();
-
-        // Get master settings — процент расхода мастера (вычитается из стоимости услуги)
-        $expensePercent = 50; // default 50%
-        $stmtMs = $db->prepare('SELECT percentage_value FROM master_settings WHERE id = 1');
-        $stmtMs->execute();
-        $masterSettings = $stmtMs->fetch();
-        if ($masterSettings && $masterSettings['percentage_value'] !== null) {
-            $expensePercent = (float)$masterSettings['percentage_value'];
-        }
 
         // Find active pricing period (for discount only) — only if record_date is provided
         $periodId = null;
@@ -125,8 +195,8 @@ class RecordController extends AbstractController
             $status = ($recordDate && $recordTime) ? 'active' : 'clarification';
 
             $stmt = $db->prepare('
-                INSERT INTO records (client_name, description, record_date, record_time, platform_id, platform_user, total_price, total_master_income, pricing_period_id, status)
-                VALUES (:client_name, :description, :record_date, :record_time, :platform_id, :platform_user, 0, 0, :period_id, :status)
+                INSERT INTO records (client_name, description, record_date, record_time, platform_id, platform_user, total_price, total_master_income, pricing_period_id, status, parent_consent)
+                VALUES (:client_name, :description, :record_date, :record_time, :platform_id, :platform_user, 0, 0, :period_id, :status, :parent_consent)
             ');
             $stmt->execute([
                 ':client_name'   => sanitize($data['client_name']),
@@ -137,15 +207,15 @@ class RecordController extends AbstractController
                 ':platform_user' => !empty($data['platform_user']) ? sanitize($data['platform_user']) : null,
                 ':period_id'     => $periodId,
                 ':status'        => $status,
+                ':parent_consent' => $data['parent_consent'] ?? null,
             ]);
             $recordId = (int)$db->lastInsertId();
 
             $totalPrice = 0;
-            $totalMasterIncome = 0;
 
             $stmtItem = $db->prepare('
                 INSERT INTO record_items (record_id, piercing_type_id, quantity, price_snapshot, master_percentage_snapshot)
-                VALUES (:record_id, :piercing_type_id, :quantity, :price_snapshot, :master_percentage_snapshot)
+                VALUES (:record_id, :piercing_type_id, :quantity, :price_snapshot, 0)
             ');
 
             foreach ($data['items'] as $item) {
@@ -157,35 +227,31 @@ class RecordController extends AbstractController
                 $stmtDef->execute([':pt_id' => $piercingTypeId]);
                 $defData = $stmtDef->fetch();
                 $priceSnapshot = $defData ? (float)$defData['default_price'] : 0;
-                $masterPctSnapshot = $expensePercent;
 
                 $stmtItem->execute([
                     ':record_id'                => $recordId,
                     ':piercing_type_id'         => $piercingTypeId,
                     ':quantity'                 => $quantity,
                     ':price_snapshot'           => $priceSnapshot,
-                    ':master_percentage_snapshot' => $masterPctSnapshot,
                 ]);
 
                 $totalPrice += $priceSnapshot * $quantity;
-                // Доход мастера = цена услуги минус процент расхода
-                $totalMasterIncome += $priceSnapshot * $quantity * (1 - $masterPctSnapshot / 100);
             }
 
             // Apply period discount
             if ($discountPercent > 0) {
                 $discountMultiplier = 1 - ($discountPercent / 100);
                 $totalPrice *= $discountMultiplier;
-                $totalMasterIncome *= $discountMultiplier;
             }
 
             $stmt = $db->prepare('UPDATE records SET total_price = :tp, total_master_income = :tmi WHERE id = :id');
             $stmt->execute([
                 ':tp'  => round($totalPrice, 2),
-                ':tmi' => round($totalMasterIncome, 2),
+                ':tmi' => round($totalPrice, 2),
                 ':id'  => $recordId,
             ]);
 
+            $this->savePayments($db, $recordId, $data);
             $db->commit();
 
             $stmt = $db->prepare('SELECT * FROM records WHERE id = :id');
@@ -202,8 +268,11 @@ class RecordController extends AbstractController
             $record['items'] = $stmt->fetchAll();
 
             return $this->success($record, 'Record created');
-        } catch (\Throwable $e) {
+        } catch (\InvalidArgumentException $e) {
             $db->rollBack();
+            return $this->error($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
             return $this->error('Failed to create record: ' . $e->getMessage());
         }
     }
@@ -246,14 +315,29 @@ class RecordController extends AbstractController
         if ($id <= 0) return $this->error('Invalid ID');
 
         $data = $this->getJson($request);
+        if (!in_array($data['parent_consent'] ?? null, self::CONSENT_OPTIONS, true)) {
+            return $this->error('Неизвестный вариант согласия родителя', 422);
+        }
         $db = Database::connect();
 
         $db->beginTransaction();
         try {
+            $stmt = $db->prepare('SELECT status FROM records WHERE id = ? FOR UPDATE');
+            $stmt->execute([$id]);
+            $previousStatus = $stmt->fetchColumn();
+            if ($previousStatus === false) {
+                $db->rollBack();
+                return $this->error('Запись не найдена', 404);
+            }
+            if (array_key_exists('status', $data) && !in_array($data['status'], ['active', 'clarification', 'completed', 'cancelled'], true)) {
+                throw new \InvalidArgumentException('Неизвестный статус записи');
+            }
+            $completing = ($data['status'] ?? null) === 'completed' && $previousStatus !== 'completed';
+
             // Update scalar fields
             $fields = [];
             $bindings = [':id' => $id];
-            foreach (['client_name', 'description', 'record_date', 'record_time', 'platform_id', 'platform_user', 'status'] as $f) {
+            foreach (['client_name', 'description', 'record_date', 'record_time', 'platform_id', 'platform_user', 'status', 'parent_consent'] as $f) {
                 if (array_key_exists($f, $data)) {
                     $fields[] = "$f = :$f";
                     $val = $data[$f];
@@ -265,6 +349,9 @@ class RecordController extends AbstractController
                 }
             }
 
+            if (isset($data['status']) && $previousStatus !== $data['status'] && $data['status'] !== 'cancelled') {
+                $fields[] = 'total_master_income = total_price';
+            }
             if (fill($fields)) {
                 $sql = 'UPDATE records SET ' . implode(', ', $fields) . ' WHERE id = :id';
                 $stmt = $db->prepare($sql);
@@ -276,15 +363,6 @@ class RecordController extends AbstractController
                 // Delete old items
                 $stmt = $db->prepare('DELETE FROM record_items WHERE record_id = :record_id');
                 $stmt->execute([':record_id' => $id]);
-
-                // Get master expense percentage
-                $expensePercent = 50;
-                $stmtMs = $db->prepare('SELECT percentage_value FROM master_settings WHERE id = 1');
-                $stmtMs->execute();
-                $masterSettings = $stmtMs->fetch();
-                if ($masterSettings && $masterSettings['percentage_value'] !== null) {
-                    $expensePercent = (float)$masterSettings['percentage_value'];
-                }
 
                 // Find active pricing period for discount
                 $recordDate = $data['record_date'] ?? null;
@@ -306,11 +384,10 @@ class RecordController extends AbstractController
                 // Insert new items
                 $stmtItem = $db->prepare('
                     INSERT INTO record_items (record_id, piercing_type_id, quantity, price_snapshot, master_percentage_snapshot)
-                    VALUES (:record_id, :piercing_type_id, :quantity, :price_snapshot, :master_percentage_snapshot)
+                    VALUES (:record_id, :piercing_type_id, :quantity, :price_snapshot, 0)
                 ');
 
                 $totalPrice = 0;
-                $totalMasterIncome = 0;
 
                 foreach ($data['items'] as $item) {
                     $piercingTypeId = (int)$item['piercing_type_id'];
@@ -326,36 +403,39 @@ class RecordController extends AbstractController
                         ':piercing_type_id'           => $piercingTypeId,
                         ':quantity'                   => $quantity,
                         ':price_snapshot'             => $priceSnapshot,
-                        ':master_percentage_snapshot' => $expensePercent,
                     ]);
 
                     $totalPrice += $priceSnapshot * $quantity;
-                    $totalMasterIncome += $priceSnapshot * $quantity * (1 - $expensePercent / 100);
                 }
 
                 // Apply period discount
                 if ($discountPercent > 0) {
                     $discountMultiplier = 1 - ($discountPercent / 100);
                     $totalPrice *= $discountMultiplier;
-                    $totalMasterIncome *= $discountMultiplier;
                 }
 
                 // Recalculate totals
                 $stmt = $db->prepare('UPDATE records SET total_price = :tp, total_master_income = :tmi WHERE id = :id');
                 $stmt->execute([
                     ':tp'  => round($totalPrice, 2),
-                    ':tmi' => round($totalMasterIncome, 2),
+                    ':tmi' => round($totalPrice, 2),
                     ':id'  => $id,
                 ]);
             }
 
+            if (array_keys($data) !== ['parent_consent']) {
+                $this->savePayments($db, $id, $data, $completing);
+            }
             $db->commit();
 
             $stmt = $db->prepare('SELECT * FROM records WHERE id = :id');
             $stmt->execute([':id' => $id]);
             return $this->success($stmt->fetch(), 'Record updated');
-        } catch (\Throwable $e) {
+        } catch (\InvalidArgumentException $e) {
             $db->rollBack();
+            return $this->error($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
             return $this->error('Failed to update record: ' . $e->getMessage());
         }
     }

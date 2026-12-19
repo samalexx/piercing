@@ -8,7 +8,7 @@ require __DIR__ . '/../layout/nav.php';
 ?>
 <div class="admin-container">
     <div class="dashboard-header">
-        <h1>⚙️ Администрирование</h1>
+        <h1>Управление</h1>
     </div>
     <div class="admin-tabs">
         <button class="admin-tab active" data-tab="piercing" onclick="App.switchAdminTab('piercing')">Виды пирсинга</button>

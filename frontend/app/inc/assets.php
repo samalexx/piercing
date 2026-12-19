@@ -9,6 +9,7 @@
 
 // Что учитываем в хеше сборки
 const WS_BUILD_SOURCES = [
+    'app/assets',
     'app/css',
     'app/js',
     'app/views',

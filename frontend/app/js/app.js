@@ -1,4 +1,9 @@
 var App = {
+    icons: {
+        edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4"/></svg>',
+        delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>',
+        price: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM10 17V7h3a3 3 0 0 1 0 6H8m0 2h6"/></svg>'
+    },
     currentPage: 'login',
     chartInstance: null,
     recordsStatusFilter: 'active',
@@ -39,20 +44,25 @@ var App = {
         fetch('/app/views/pages/' + page + '.php' + this.buildQuery())
             .then(function(r) { return r.text(); })
             .then(function(html) {
-                document.body.innerHTML = html;
-                self.currentPage = page;
-                if (page === 'login') {
-                    document.getElementById('login-password').addEventListener('keydown', function(e) {
-                        if (e.key === 'Enter') App.handleLogin();
-                    });
+                if (self.chartInstance) {
+                    self.chartInstance.destroy();
+                    self.chartInstance = null;
                 }
+                document.body.innerHTML = html;
+                window.scrollTo(0, 0);
+                self.currentPage = page;
+                self.updateThemeLabel();
+                var username = document.getElementById('nav-username');
+                if (username && ws_globals.currentUser) username.textContent = ws_globals.currentUser.username;
                 if (page === 'dashboard') {
                     // Заходим всегда на актуальный период
                     self.dashboardPeriod = 'month';
                     self.dashboardAnchor = null;
+                    self.rangeEnd = null;
+                    self.includeFuture = false;
                     self.loadDashboard();
                 }
-                if (page === 'records') self.loadRecords();
+                if (page === 'records') self.switchRecordsTab('active');
                 if (page === 'admin') self.loadPiercingTypes();
             })
             .catch(function() {
@@ -72,6 +82,30 @@ var App = {
                 App.loadPage('login');
             }
         });
+    },
+
+    toggleTheme: function() {
+        var root = document.documentElement;
+        root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('soroush-theme', root.dataset.theme);
+        this.updateThemeLabel();
+        if (this.chartInstance && this.chartInstance.canvas.isConnected) {
+            this.chartInstance.update('none');
+        }
+    },
+
+    updateThemeLabel: function() {
+        var button = document.querySelector('.theme-toggle');
+        if (button) button.title = document.documentElement.dataset.theme === 'dark'
+            ? 'Включить светлую тему' : 'Включить тёмную тему';
+    },
+
+    togglePassword: function(button) {
+        var input = document.getElementById('login-password');
+        var reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        button.setAttribute('aria-pressed', reveal);
+        button.setAttribute('aria-label', reveal ? 'Скрыть пароль' : 'Показать пароль');
     },
 
     handleLogin: function() {
@@ -131,6 +165,27 @@ var App = {
     dashboardPeriod: 'month',
     dashboardAnchor: null,
 
+    selectDay: function(date) {
+        this.dashboardAnchor = date;
+        this.includeFuture = date > this.dashboardToday;
+        this.setDashboardPeriod('day');
+    },
+
+    renderDays: function(data) {
+        const strip = document.getElementById('day-strip');
+        const date = new Date(data.today + 'T12:00:00');
+        strip.innerHTML = Array.from({length: 7}, (_, i) => {
+            const value = this.toYmd(date);
+            const label = i === 0 ? 'Сегодня' : i === 1 ? 'Завтра' : date.toLocaleDateString('ru-RU', {weekday:'short'});
+            const full = date.toLocaleDateString('ru-RU', {weekday:'long', day:'numeric', month:'long'});
+            const active = data.period === 'day' && data.date_range.start === value;
+            const html = `<button aria-label="${full}" title="${full}" aria-pressed="${active}" onclick="App.selectDay('${value}')">
+                <small>${label}</small><b>${date.getDate()}</b></button>`;
+            date.setDate(date.getDate() + 1);
+            return html;
+        }).join('');
+    },
+
     setDashboardPeriod: function(period) {
         // Дату не сбрасываем: из августа "Неделя" даёт неделю августа
         this.dashboardPeriod = period;
@@ -139,6 +194,8 @@ var App = {
 
     resetDashboardPeriod: function() {
         this.dashboardAnchor = null;
+        this.includeFuture = false;
+        if (this.dashboardPeriod === 'range') this.dashboardPeriod = 'month';
         this.loadDashboard();
     },
 
@@ -149,7 +206,15 @@ var App = {
 
         var d = new Date(base.y, base.m - 1, base.d);
 
-        if (this.dashboardPeriod === 'day') {
+        if (this.dashboardPeriod === 'range') {
+            const end = new Date(this.rangeEnd + 'T12:00:00');
+            const days = Math.round((end - d) / 86400000) + 1;
+            d.setDate(d.getDate() + direction * days);
+            end.setDate(end.getDate() + direction * days);
+            if (d.getFullYear() < 1000 || end.getFullYear() > 9999) return;
+            this.rangeEnd = this.toYmd(end);
+            this.includeFuture = true;
+        } else if (this.dashboardPeriod === 'day') {
             d.setDate(d.getDate() + direction);
         } else if (this.dashboardPeriod === 'week') {
             d.setDate(d.getDate() + direction * 7);
@@ -161,7 +226,9 @@ var App = {
             d.setMonth(d.getMonth() + direction);
         }
 
+        if (d.getFullYear() < 1000 || d.getFullYear() > 9999) return;
         this.dashboardAnchor = this.toYmd(d);
+        if (this.dashboardPeriod === 'day') this.includeFuture = this.dashboardAnchor > this.dashboardToday;
         this.loadDashboard();
     },
 
@@ -170,6 +237,10 @@ var App = {
 
         var query = 'period=' + this.dashboardPeriod;
         if (this.dashboardAnchor) query += '&date=' + this.dashboardAnchor;
+        if (this.dashboardPeriod === 'range') query += '&end=' + this.rangeEnd;
+        query += '&forecast=' + (this.includeFuture ? '1' : '0');
+        const request = this.dashboardRequest = {};
+        const current = () => this.dashboardRequest === request && this.currentPage === 'dashboard';
 
         document.querySelectorAll('.period-btn').forEach(function(btn) {
             btn.classList.toggle('active', btn.dataset.period === App.dashboardPeriod);
@@ -177,20 +248,22 @@ var App = {
 
         var self = this;
         ws_globals.api.get('/dashboard/summary?' + query, function(res) {
-            if (res.error) return;
-
+            if (!current() || res.error) return;
             self.dashboardToday = res.data.today;
+            self.renderDays(res.data);
             self.renderPeriodNav(res.data);
             self.renderDashboard(res.data);
 
             // Только после renderDashboard — он создаёт canvas для графика
             ws_globals.api.get('/dashboard/chart?' + query, function(res2) {
-                if (res2.error) return;
-                self.renderChart(res2.data, self.dashboardPeriod);
+                if (!current() || res2.error) return;
+                self.renderChart(res.data.total_records ? res2.data : [], res.data.monthly_chart ? 'year' : self.dashboardPeriod);
             });
         });
 
-        this.loadUpcomingServices();
+        ws_globals.api.get('/dashboard/upcoming?' + query, function(res) {
+            if (current() && !res.error) self.renderUpcomingServices(res.data || []);
+        });
     },
 
     monthsNominative: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
@@ -221,14 +294,15 @@ var App = {
     renderPeriodNav: function(data) {
         var label = document.getElementById('period-current-label');
         var nowBtn = document.getElementById('period-now');
-        var nextBtn = document.getElementById('period-next');
+        const forecast = document.getElementById('include-future');
         if (!label) return;
 
         label.textContent = this.formatPeriodLabel(data);
 
         // «Сейчас» нужна только если ушли от актуального периода
-        if (nowBtn) nowBtn.classList.toggle('is-visible', !data.is_current);
-        if (nextBtn) nextBtn.disabled = !!data.is_current;
+        if (nowBtn) nowBtn.classList.toggle('is-visible', !data.is_current || data.period === 'range');
+        forecast.closest('label').hidden = !data.is_current || data.date_range.end <= data.today;
+        forecast.checked = data.is_forecast;
     },
 
     formatPeriodLabel: function(data) {
@@ -242,7 +316,7 @@ var App = {
             if (data.is_current) return 'Сегодня, ' + text;
             return text + ', ' + this.weekdays[new Date(start.y, start.m - 1, start.d).getDay()];
         }
-        if (data.period === 'week') {
+        if (data.period === 'week' || data.period === 'range') {
             return this.formatSpan(start, end);
         }
         if (data.period === 'year') {
@@ -264,17 +338,27 @@ var App = {
         return start.d + '—' + end.d + ' ' + this.monthsGenitive[start.m - 1] + ' ' + start.y;
     },
 
-    openPeriodPicker: function() {
+    openPeriodPicker: function(choice) {
         var modal = document.getElementById('period-picker-modal');
         if (!modal) return;
 
         var anchor = this.parseYmd(this.dashboardAnchor) || this.parseYmd(this.dashboardToday);
         if (!anchor) return;
 
-        var period = this.dashboardPeriod;
+        var period = choice || this.dashboardPeriod;
+        modal.dataset.period = period;
         var body = '';
 
-        if (period === 'year') {
+        if (period === 'range') {
+            const start = this.dashboardAnchor || this.dashboardToday;
+            const end = new Date(start + 'T12:00:00');
+            end.setDate(end.getDate() + 6);
+            const last = this.dashboardPeriod === 'range' ? this.rangeEnd : this.toYmd(end);
+            body = `<div class="form-row">
+                <div class="form-group"><label for="picker-start">С</label><input id="picker-start" type="date" value="${start}"></div>
+                <div class="form-group"><label for="picker-end">По включительно</label><input id="picker-end" type="date" value="${last}"></div>
+            </div><div role="alert" class="payment-error" id="range-error"></div>`;
+        } else if (period === 'year') {
             body = '\
                 <div class="form-group">\
                     <label for="picker-year">Год</label>\
@@ -310,6 +394,23 @@ var App = {
                 </div>';
         }
 
+        if (window.matchMedia('(max-width: 860px)').matches) {
+            const tomorrow = new Date(this.dashboardToday + 'T12:00:00');
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            const tabs = Array.from(document.querySelectorAll('#period-selector button'), button =>
+                `<button class="period-btn" aria-pressed="${button.dataset.period === period}"
+                    onclick="App.openPeriodPicker('${button.dataset.period}')">${button.textContent}</button>`
+            ).join('');
+            const forecast = ['week', 'month', 'year'].includes(period)
+                ? `<label class="forecast-switch"><input id="picker-forecast" type="checkbox" ${this.includeFuture ? 'checked' : ''}>
+                    Включить будущие записи</label>` : '';
+            body = `<div class="picker-shortcuts">
+                <button onclick="App.closePeriodPicker(); App.selectDay(App.dashboardToday)">Сегодня</button>
+                <button onclick="App.closePeriodPicker(); App.selectDay('${this.toYmd(tomorrow)}')">Завтра</button>
+                <button onclick="App.closePeriodPicker(); App.dashboardPeriod='month'; App.resetDashboardPeriod()">Этот месяц</button>
+            </div><div class="picker-tabs">${tabs}</div>${body}${forecast}`;
+        }
+
         document.getElementById('period-picker-content').innerHTML = '\
             <h2>Выбрать период</h2>' + body + '\
             <div class="btn-group">\
@@ -326,10 +427,19 @@ var App = {
     },
 
     applyPeriodPicker: function() {
-        var period = this.dashboardPeriod;
+        var period = document.getElementById('period-picker-modal').dataset.period;
         var anchor = null;
 
-        if (period === 'year') {
+        if (period === 'range') {
+            anchor = document.getElementById('picker-start').value;
+            const end = document.getElementById('picker-end').value;
+            if (!anchor || !end || anchor > end || anchor.length !== 10 || end.length !== 10) {
+                document.getElementById('range-error').textContent = 'Укажите обе даты. Конец периода не может быть раньше начала.';
+                return;
+            }
+            this.rangeEnd = end;
+            if (anchor === end) period = 'day';
+        } else if (period === 'year') {
             var year = parseInt(document.getElementById('picker-year').value, 10);
             if (!year || year < 2000 || year > 2100) {
                 this.showNotify('Укажите год между 2000 и 2100');
@@ -353,17 +463,12 @@ var App = {
             anchor = date;
         }
 
+        this.dashboardPeriod = period;
+        const forecast = document.getElementById('picker-forecast');
+        this.includeFuture = period === 'range' || (forecast ? forecast.checked : anchor > this.dashboardToday);
         this.dashboardAnchor = anchor;
         this.closePeriodPicker();
         this.loadDashboard();
-    },
-
-    loadUpcomingServices: function() {
-        var self = this;
-        ws_globals.api.get('/dashboard/upcoming', function(res) {
-            if (res.error) return;
-            self.renderUpcomingServices(res.data || []);
-        });
     },
 
     renderUpcomingServices: function(records) {
@@ -380,8 +485,8 @@ var App = {
         var html = '\
             <div class="upcoming-services-widget' + (isOpen ? ' is-open' : '') + '">\
                 <button class="upcoming-services-toggle" onclick="App.toggleUpcomingServices()">\
-                    <span class="upcoming-services-toggle-icon">📅</span>\
-                    <span class="upcoming-services-toggle-title">Предстоящие записи</span>\
+                    <span class="upcoming-services-toggle-icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4zM8 3v4m8-4v4M4 10h16"/></svg></span>\
+                    <span class="upcoming-services-toggle-title">Предстоящие записи за период</span>\
                     <span class="upcoming-services-badge">' + records.length + '</span>\
                     <span class="upcoming-services-arrow">' + (isOpen ? '▲' : '▼') + '</span>\
                 </button>\
@@ -394,7 +499,7 @@ var App = {
                 <div class="upcoming-service-item">\
                     <div class="upcoming-service-main">\
                         <span class="upcoming-service-name">' + App.escapeHtml(r.client_name) + '</span>\
-                        <span class="upcoming-service-piercing">' + App.escapeHtml(r.piercing_types || '—') + '</span>\
+                        <span class="upcoming-service-piercing">' + App.escapeHtml(r.piercing_types || '—') + ' · ' + ws_globals.formatMoney(r.total_master_income || 0) + '</span>\
                     </div>\
                     <div class="upcoming-service-meta">\
                         <span class="upcoming-service-date">' + dateStr + '</span>\
@@ -431,55 +536,24 @@ var App = {
         var content = document.getElementById('dashboard-content');
         if (!content) return;
 
-        var expenses = data.total_expenses || 0;
-        var netIncome = data.net_master_income || 0;
-        var netIncomeColor = netIncome >= 0 ? 'var(--success)' : 'var(--accent)';
-
-        content.innerHTML = '\
-            <div class="metrics-grid-wrapper">\
-                <div class="metrics-grid">\
-                    <div class="metric-card">\
-                        <div class="metric-label">Записей</div>\
-                        <div class="metric-value">' + data.total_records + '</div>\
-                    </div>\
-                    <div class="metric-card">\
-                        <div class="metric-label">Общая сумма</div>\
-                        <div class="metric-value accent">' + ws_globals.formatMoney(data.total_price) + '</div>\
-                    </div>\
-                    <div class="metric-card">\
-                        <div class="metric-label">Доход мастера</div>\
-                        <div class="metric-value success">' + ws_globals.formatMoney(data.total_master_income) + '</div>\
-                    </div>\
-                    <div class="metric-card">\
-                        <div class="metric-label">Расходы мастера</div>\
-                        <div class="metric-value" style="color:var(--warning)">' + ws_globals.formatMoney(expenses) + '</div>\
-                    </div>\
-                    <div class="metric-card">\
-                        <div class="metric-label">Чистый доход мастера</div>\
-                        <div class="metric-value" style="color:' + netIncomeColor + '">' + ws_globals.formatMoney(netIncome) + '</div>\
-                    </div>\
-                    <div class="metric-card">\
-                        <div class="metric-label">Средний чек</div>\
-                        <div class="metric-value">' + ws_globals.formatMoney(data.avg_price_per_record) + '</div>\
-                    </div>\
-                </div>\
-            </div>\
+        Studio.greeting(data.today);
+        content.innerHTML = Studio.metrics(data) + Payments.dashboard(data.payments || []) + '\
             <div class="charts-row-wrapper">\
                 <div class="charts-row">\
                     <div class="chart-card">\
-                        <h3>📈 Динамика доходов</h3>\
+                        <h3>Динамика доходов</h3>\
                         <canvas id="incomeChart"></canvas>\
                         <div id="incomeChartEmpty" class="chart-empty" style="display:none">Нет записей за этот период</div>\
                     </div>\
                     <div class="chart-card">\
-                        <h3>🏆 По платформам</h3>\
+                        <h3>По платформам</h3>\
                         <div id="platform-table"></div>\
                     </div>\
                 </div>\
             </div>\
             <div class="table-card-wrapper">\
                 <div class="table-card">\
-                    <h3>🔝 По типам пирсинга</h3>\
+                    <h3>По типам пирсинга</h3>\
                     <table>\
                         <thead><tr><th>Тип пирсинга</th><th>Количество</th><th>Сумма</th></tr></thead>\
                         <tbody id="by-type-body"></tbody>\
@@ -492,13 +566,15 @@ var App = {
             platformHtml += '<tr><td data-label="Платформа">' + (item.platform || 'Не указана') + '</td><td data-label="Кол-во">' + item.count + '</td><td data-label="Сумма">' + ws_globals.formatMoney(item.total) + '</td></tr>';
         });
         platformHtml += '</tbody></table>';
-        document.getElementById('platform-table').innerHTML = platformHtml;
+        document.getElementById('platform-table').innerHTML = data.by_platform?.length ? platformHtml : Studio.empty('Нет данных за период');
 
         var typeHtml = '';
         (data.by_piercing_type || []).forEach(function(item) {
             typeHtml += '<tr><td data-label="Тип">' + item.type + '</td><td data-label="Кол-во">' + item.count + '</td><td data-label="Сумма">' + ws_globals.formatMoney(item.total) + '</td></tr>';
         });
-        document.getElementById('by-type-body').innerHTML = typeHtml;
+        document.getElementById('by-type-body').innerHTML = typeHtml || '<tr><td colspan="3">' + Studio.empty('Нет данных за период') + '</td></tr>';
+        if (data.is_forecast) content.querySelector('.charts-row h3').textContent = 'Доход по записям · прогноз';
+        Studio.animateIncome(content, Number(data.net_master_income));
     },
 
     renderChart: function(data, period) {
@@ -527,7 +603,10 @@ var App = {
         var crossesMonths = !isYear && data.length > 1 &&
             String(data[0].label).slice(0, 7) !== String(data[data.length - 1].label).slice(0, 7);
 
-        var labels = data.map(function(d) { return App.formatChartLabel(d.label, isYear, crossesMonths); });
+        const crossesYears = isYear && data[0].label.slice(0, 4) !== data[data.length - 1].label.slice(0, 4);
+        var labels = data.map(function(d) {
+            return App.formatChartLabel(d.label, isYear, crossesMonths) + (crossesYears ? ' ' + d.label.slice(0, 4) : '');
+        });
         var income = data.map(function(d) { return parseFloat(d.total_master_income) || 0; });
         var total = data.map(function(d) { return parseFloat(d.total_price) || 0; });
         var fullLabels = data.map(function(d) { return d.label; });
@@ -536,6 +615,20 @@ var App = {
         var useBars = data.length <= 2;
         var pointRadius = data.length <= 10 ? 3 : 2;
 
+        var theme = getComputedStyle(document.documentElement);
+        function chartText() { return theme.getPropertyValue('--text-secondary').trim(); }
+        function chartGrid() { return theme.getPropertyValue('--border').trim(); }
+
+        function area(color) {
+            return function(context) {
+                const chart = context.chart;
+                if (!chart.chartArea) return 'transparent';
+                const gradient = chart.ctx.createLinearGradient(0, chart.chartArea.top, 0, chart.chartArea.bottom);
+                gradient.addColorStop(0, color + '47');
+                gradient.addColorStop(1, color + '02');
+                return gradient;
+            };
+        }
         this.chartInstance = new Chart(canvas, {
             type: useBars ? 'bar' : 'line',
             data: {
@@ -543,8 +636,8 @@ var App = {
                 datasets: [{
                     label: 'Доход мастера',
                     data: income,
-                    borderColor: '#2ecc71',
-                    backgroundColor: useBars ? '#2ecc71' : 'rgba(46, 204, 113, 0.1)',
+                    borderColor: '#ca659f',
+                    backgroundColor: useBars ? '#ca659f' : area('#ca659f'),
                     fill: !useBars,
                     // monotone не даёт кривой уходить ниже нуля между точками
                     cubicInterpolationMode: 'monotone',
@@ -554,8 +647,8 @@ var App = {
                 }, {
                     label: 'Общая сумма',
                     data: total,
-                    borderColor: '#e94560',
-                    backgroundColor: useBars ? '#e94560' : 'rgba(233, 69, 96, 0.1)',
+                    borderColor: '#897cca',
+                    backgroundColor: useBars ? '#897cca' : area('#897cca'),
                     fill: !useBars,
                     cubicInterpolationMode: 'monotone',
                     tension: 0.3,
@@ -566,10 +659,11 @@ var App = {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                animation: matchMedia('(prefers-reduced-motion: reduce)').matches ? false : {duration: 450},
                 interaction: { mode: 'index', intersect: false },
                 plugins: {
                     legend: {
-                        labels: { color: '#e0e0e0' }
+                        labels: { color: chartText, usePointStyle: true, pointStyle: "circle", boxHeight: 7, padding: 14 }
                     },
                     tooltip: {
                         callbacks: {
@@ -587,17 +681,17 @@ var App = {
                 scales: {
                     x: {
                         ticks: {
-                            color: '#a0a0b0',
+                            color: chartText,
                             autoSkip: true,
                             maxRotation: 0,
                             maxTicksLimit: isYear ? 12 : 16
                         },
-                        grid: { color: '#2a2a4a' }
+                        grid: { color: chartGrid }
                     },
                     y: {
                         beginAtZero: true,
-                        ticks: { color: '#a0a0b0' },
-                        grid: { color: '#2a2a4a' }
+                        ticks: { color: chartText },
+                        grid: { color: chartGrid }
                     }
                 }
             }
@@ -630,7 +724,7 @@ var App = {
         var monthStart = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-01';
 
         document.getElementById('report-modal-content').innerHTML = '\
-            <h2>📥 Отчёт по доходам</h2>\
+            <h2>Отчёт по доходам</h2>\
             <div class="form-row">\
                 <div class="form-group">\
                     <label for="report-date-from">Дата с</label>\
@@ -657,7 +751,7 @@ var App = {
             </div>\
             <div class="btn-group">\
                 <button class="btn-cancel" onclick="App.hideReportModal()">Закрыть</button>\
-                <button class="btn-save" id="report-export-btn" onclick="App.exportReport()">📥 Скачать Excel</button>\
+                <button class="btn-save" id="report-export-btn" onclick="App.exportReport()">Скачать Excel</button>\
             </div>';
 
         modal.classList.add('active');
@@ -760,7 +854,7 @@ var App = {
         ws_globals.api.download('/reports/income/export' + query, function(ok) {
             if (btn) {
                 btn.disabled = false;
-                btn.textContent = '📥 Скачать Excel';
+                btn.textContent = 'Скачать Excel';
             }
             if (ok) App.showNotify('Отчёт выгружен', 'success');
         });
@@ -770,6 +864,7 @@ var App = {
         var self = this;
         if (!params) params = {};
         if (!params.status) params.status = this.recordsStatusFilter || 'active';
+        var request = this.recordsRequest = {};
         var query = '/records';
         var qs = [];
         if (params.date_from) qs.push('date_from=' + params.date_from);
@@ -778,9 +873,14 @@ var App = {
         if (params.status) qs.push('status=' + params.status);
         if (qs.length) query += '?' + qs.join('&');
         ws_globals.api.get(query, function(res) {
-            if (res.error) return;
+            if (res.error || request !== self.recordsRequest) return;
             self.renderRecords(res.data || []);
         });
+    },
+
+    toggleFilters: function() {
+        var expanded = document.querySelector('.records-filters').classList.toggle('expanded');
+        document.querySelector('.filter-toggle').setAttribute('aria-expanded', expanded);
     },
 
     applyFilters: function() {
@@ -791,7 +891,15 @@ var App = {
         if (dateFrom) params.date_from = dateFrom;
         if (dateTo) params.date_to = dateTo;
         if (search) params.search = search;
+        const count = Object.keys(params).length;
+        document.querySelector('.filter-toggle span').textContent = count ? ' · ' + count : '';
+        if (document.querySelector('.records-filters.expanded')) this.toggleFilters();
         this.loadRecords(params);
+    },
+
+    resetFilters: function() {
+        document.querySelector('.records-filters').reset();
+        this.applyFilters();
     },
 
     switchRecordsTab: function(status) {
@@ -799,21 +907,16 @@ var App = {
         document.querySelectorAll('.records-tab').forEach(function(tab) {
             tab.classList.toggle('active', tab.dataset.status === status);
         });
-        this.loadRecords();
+        this.applyFilters();
     },
 
     renderRecords: function(records) {
-        var tbody = document.getElementById('records-body');
-        if (!tbody) return;
-
-        if (records.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-secondary)">Нет записей</td></tr>';
-            return;
-        }
+        var list = document.getElementById('records-body');
+        if (!list) return;
 
         // Завершённые — свежие сверху (по убыванию даты).
         // Активные — сначала без даты, затем по возрастанию (ближайшие впереди).
-        if (this.recordsStatusFilter === 'completed') {
+        if (this.recordsStatusFilter !== 'active') {
             records.sort(function(a, b) {
                 var aDate = a.record_date || '';
                 var bDate = b.record_date || '';
@@ -842,44 +945,20 @@ var App = {
             });
         }
 
-        var statusLabels = {
-            'active': 'Активная',
-            'clarification': 'Уточнение',
-            'completed': 'Завершена'
-        };
-
-        var html = '';
-        records.forEach(function(r) {
-            var dateStr = r.record_date ? ws_globals.formatDate(r.record_date) : '—';
-            var timeStr = r.record_time ? r.record_time.substring(0, 5) : '—';
-            var items = (r.items || []).map(function(i) {
-                var name = i.piercing_type_name;
-                var qty = i.quantity || 1;
-                return qty > 1 ? name + ' ×' + qty : name;
-            }).join(', ');
-            var statusText = statusLabels[r.status] || '';
-            html += '\
-                <tr onclick="App.showRecordDetail(' + r.id + ')" style="cursor:pointer">\
-                    <td data-label="Клиент">\
-                        <span class="client-status client-status--' + (r.status || 'active') + '">' + statusText + '</span>\
-                        <span class="client-name">' + (r.client_name || '') + '</span>\
-                    </td>\
-                    <td data-label="Описание" class="description-cell">' + (r.description || '—') + '</td>\
-                    <td data-label="Дата">' + dateStr + '</td>\
-                    <td data-label="Время">' + timeStr + '</td>\
-                    <td data-label="Пирсинг">' + items + '</td>\
-                    <td data-label="Действия">\
-                        <button class="btn-action" onclick="event.stopPropagation(); App.editRecord(' + r.id + ')" title="Редактировать">✏️</button>\
-                        <button class="btn-action" onclick="event.stopPropagation(); App.deleteRecord(' + r.id + ')" title="Удалить">🗑️</button>\
-                    </td>\
-                </tr>';
-        });
-        tbody.innerHTML = html;
+        list.innerHTML = Studio.recordGroups(records);
     },
 
     showRecordForm: function(recordId, recordData) {
         var self = this;
+        ws_globals.api.get('/pricing-periods', function(res) {
+            if (!res.error) self.buildRecordForm(recordId, recordData, res.data || []);
+        });
+    },
+
+    buildRecordForm: function(recordId, recordData, periods) {
+        var self = this;
         var modal = document.getElementById('record-modal');
+        if (!modal) return;
         var formContent = document.getElementById('record-form-content');
 
         ws_globals.api.get('/piercing-types', function(typesRes) {
@@ -901,74 +980,116 @@ var App = {
                     var checked = selectedPiercingIds[t.id] ? ' checked' : '';
                     var qtyValue = selectedPiercingIds[t.id] || 1;
                     var qtyDisabled = selectedPiercingIds[t.id] ? '' : ' disabled';
-                    piercingHtml += '\
-                        <label class="piercing-item">\
-                            <input type="checkbox" name="piercing" value="' + t.id + '" data-name="' + t.name + '" data-price="' + price + '"' + checked + '>\
-                            <span>' + t.name + '</span>\
-                            <span class="piercing-price">' + ws_globals.formatMoney(price) + '</span>\
-                            <input type="number" class="piercing-qty" value="' + qtyValue + '" min="1" max="99" data-type-id="' + t.id + '"' + qtyDisabled + '>\
-                        </label>';
+                    piercingHtml += `
+                        <div class="piercing-item">
+                            <label>
+                                <input type="checkbox" name="piercing" value="${t.id}" data-price="${price}"${checked}>
+                                <span>${self.escapeHtml(t.name)}</span>
+                                <span class="piercing-price">${ws_globals.formatMoney(price)}</span>
+                            </label>
+                            <div class="quantity-stepper">
+                                <button type="button" aria-label="Уменьшить количество" data-step="-1">−</button>
+                                <input type="number" aria-label="Количество" inputmode="numeric" class="piercing-qty" required value="${qtyValue}" min="1" max="99" data-type-id="${t.id}"${qtyDisabled}>
+                                <button type="button" aria-label="Увеличить количество" data-step="1">+</button>
+                            </div>
+                        </div>`;
                 });
 
                 var platformHtml = '<option value="">Не выбрана</option>';
                 platforms.forEach(function(p) {
                     var selected = (recordData && recordData.platform_id == p.id) ? ' selected' : '';
-                    platformHtml += '<option value="' + p.id + '"' + selected + '>' + p.name + '</option>';
+                    platformHtml += '<option value="' + p.id + '"' + selected + '>' + self.escapeHtml(p.name) + '</option>';
                 });
 
-                var now = new Date();
-                var hours = String(now.getHours()).padStart(2, '0');
-                var mins = String(now.getMinutes()).padStart(2, '0');
-                var defaultTime = hours + ':' + mins;
+                const original = recordData || {};
+                const dateVal = original.record_date || '';
+                const expanded = original.description || original.platform_user || original.platform_id;
+                formContent.innerHTML = `
+                    <h2>${recordId ? 'Редактировать запись' : 'Новая запись'}</h2>
+                    <div class="form-group">
+                        <label for="f-client-name">Имя клиента</label>
+                        <input type="text" id="f-client-name" placeholder="Имя" autocomplete="off" required>
+                    </div>
+                    <div class="form-row visit-date-fields">
+                        <div class="form-group">
+                            <label for="f-date">Дата</label>
+                            <input type="date" id="f-date">
+                        </div>
+                        <div class="form-group">
+                            <label for="f-time">Время</label>
+                            <input type="time" id="f-time">
+                        </div>
+                    </div>
+                    <div class="date-shortcuts">
+                        <button data-day="0">Сегодня</button>
+                        <button data-day="1">Завтра</button>
+                        <button data-day="">Без даты</button>
+                    </div>
+                    <div class="form-group">
+                        <label for="f-consent">Согласие родителя</label>
+                        <select id="f-consent">
+                            <option value="">Не указано</option>
+                            ${Object.entries(Studio.consentOptions).map(([key, [title]]) => `<option value="${key}">${title}</option>`).join('')}
+                        </select>
+                    </div>
+                    <details class="record-extra" ${expanded || !matchMedia('(max-width: 700px)').matches ? 'open' : ''}>
+                        <summary>Платформа и описание</summary>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="f-platform">Платформа</label>
+                                <select id="f-platform">${platformHtml}</select>
+                            </div>
+                            <div class="form-group">
+                                <label for="f-platform-user">Имя пользователя</label>
+                                <input type="text" id="f-platform-user" placeholder="@username" autocapitalize="off">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="f-description">Описание</label>
+                            <textarea id="f-description" placeholder="Комментарий к записи" rows="2"></textarea>
+                        </div>
+                    </details>
+                    <div class="form-group">
+                        <h3 class="service-heading">Виды пирсинга <span></span></h3>
+                        ${types.length > 5 ? '<input type="search" class="service-search" placeholder="Найти услугу" aria-label="Найти услугу">' : ''}
+                        <div class="piercing-items-list">${piercingHtml || 'Сначала добавьте услугу в разделе «Управление»'}</div>
+                    </div>
+                    <div class="payment-box"></div>
+                    <div class="btn-group">
+                        <button class="btn-cancel" onclick="App.closeRecordForm()">Отмена</button>
+                        <button class="btn-save" onclick="App.saveRecord(${Number(recordId) || 'null'})">Сохранить</button>
+                    </div>`;
 
-                var clientName = recordData ? (recordData.client_name || '') : '';
-                var description = recordData ? (recordData.description || '') : '';
-                var dateVal = recordData ? (recordData.record_date || '') : '';
-                var timeVal = recordData ? (recordData.record_time ? recordData.record_time.substring(0, 5) : '') : '';
-                var platformUser = recordData ? (recordData.platform_user || '') : '';
-
-                formContent.innerHTML = '\
-                    <h2>' + (recordId ? 'Редактировать запись' : 'Новая запись') + '</h2>\
-                    <div class="form-row">\
-                        <div class="form-group">\
-                            <label>Имя клиента</label>\
-                            <input type="text" id="f-client-name" placeholder="Имя" value="' + self.escapeHtml(clientName) + '">\
-                        </div>\
-                        <div class="form-group">\
-                            <label>Дата <span style="color:var(--text-secondary);font-size:12px">(необязательно)</span></label>\
-                            <input type="date" id="f-date" value="' + dateVal + '">\
-                        </div>\
-                    </div>\
-                    <div class="form-group">\
-                        <label>Описание <span style="color:var(--text-secondary);font-size:12px">(необязательно)</span></label>\
-                        <textarea id="f-description" placeholder="Описание записи..." rows="2" style="resize:vertical">' + self.escapeHtml(description) + '</textarea>\
-                    </div>\
-                    <div class="form-row">\
-                        <div class="form-group">\
-                            <label>Время <span style="color:var(--text-secondary);font-size:12px">(необязательно)</span></label>\
-                            <input type="time" id="f-time" value="' + timeVal + '">\
-                        </div>\
-                        <div class="form-group">\
-                            <label>Платформа</label>\
-                            <select id="f-platform">' + platformHtml + '</select>\
-                        </div>\
-                    </div>\
-                    <div class="form-row">\
-                        <div class="form-group">\
-                            <label>Юзер платформы</label>\
-                            <input type="text" id="f-platform-user" placeholder="@username" value="' + self.escapeHtml(platformUser) + '">\
-                        </div>\
-                    </div>\
-                    <div class="form-group">\
-                        <label>Виды пирсинга (выберите один или несколько)</label>\
-                        <div class="piercing-items-list">' + piercingHtml + '</div>\
-                    </div>\
-                    <div class="btn-group">\
-                        <button class="btn-cancel" onclick="App.closeRecordForm()">Отмена</button>\
-                        <button class="btn-save" onclick="App.saveRecord(' + (recordId || 'null') + ')">Сохранить</button>\
-                    </div>';
-
+                document.getElementById('f-client-name').value = original.client_name || '';
+                document.getElementById('f-date').value = dateVal;
+                document.getElementById('f-time').value = (original.record_time || '').slice(0, 5);
+                document.getElementById('f-platform-user').value = original.platform_user || '';
+                document.getElementById('f-description').value = original.description || '';
+                document.getElementById('f-consent').value = original.parent_consent || '';
+                Studio.bindRecordForm(formContent);
                 modal.classList.add('active');
+
+                formContent.scrollTop = 0;
+                // При изменении только оплаты сохраняем исходные цены, скидку и доход.
+                formContent.original = recordData || null;
+                formContent.sameServices = function() {
+                    if (!recordData || document.getElementById('f-date').value !== dateVal) return false;
+                    var checked = formContent.querySelectorAll('input[name="piercing"]:checked');
+                    return checked.length === recordData.items.length && Array.from(checked).every(function(cb) {
+                        return Number(selectedPiercingIds[cb.value]) === Number(cb.closest('.piercing-item').querySelector('.piercing-qty').value);
+                    });
+                };
+                Payments.mount(formContent.querySelector('.payment-box'), recordData || {}, function() {
+                    if (formContent.sameServices()) return Payments.cents(recordData.total_price);
+                    var date = document.getElementById('f-date').value;
+                    var period = periods.find(p => date && p.start_date <= date && (!p.end_date || p.end_date >= date));
+                    var cents = 0;
+                    formContent.querySelectorAll('input[name="piercing"]:checked').forEach(function(cb) {
+                        var qty = cb.closest('.piercing-item').querySelector('.piercing-qty').value;
+                        cents += Payments.cents(cb.dataset.price) * Math.max(1, parseInt(qty) || 1);
+                    });
+                    return Math.round(cents * (10000 - Payments.cents(period && period.discount_percent)) / 10000);
+                });
 
                 // Поле количества активно только у отмеченных типов
                 document.querySelectorAll('.piercing-items-list input[type="checkbox"]').forEach(function(cb) {
@@ -1000,14 +1121,29 @@ var App = {
             items.push({piercing_type_id: parseInt(cb.value), quantity: qty});
         });
 
-        if (!clientName) { alert('Введите имя клиента'); return; }
-        if (items.length === 0) { alert('Выберите хотя бы один вид пирсинга'); return; }
+        if (!clientName.trim()) {
+            document.getElementById('f-client-name').focus();
+            this.showNotify('Введите имя клиента');
+            return;
+        }
+        if (!items.length) {
+            document.querySelector('.service-heading').scrollIntoView({block:'center'});
+            this.showNotify('Выберите хотя бы один вид пирсинга');
+            return;
+        }
 
+        var form = document.getElementById('record-form-content');
+        for (const input of form.querySelectorAll('.piercing-qty:enabled')) {
+            if (!input.reportValidity()) return;
+        }
+        var payments = form.querySelector('.payment-box').readPayments();
+        if (!payments) return;
         // Есть дата и время — активная, иначе на уточнении
         var status = (recordDate && recordTime) ? 'active' : 'clarification';
 
         var data = {
             client_name: clientName,
+            parent_consent: document.getElementById('f-consent').value || null,
             description: description || null,
             record_date: recordDate || null,
             record_time: recordTime || null,
@@ -1018,12 +1154,20 @@ var App = {
         };
 
         var self = this;
+        Object.assign(data, payments);
+        if (form.sameServices()) delete data.items;
+        if (['completed', 'cancelled'].includes(form.original?.status)) data.status = form.original.status;
         var method = recordId ? 'put' : 'post';
         var url = recordId ? '/records/' + recordId : '/records';
+        const save = form.querySelector('.btn-save');
+        save.disabled = true;
         ws_globals.api[method](url, data, function(res) {
+            save.disabled = false;
             if (!res.error) {
                 self.closeRecordForm();
-                self.loadRecords();
+                if (self.currentPage === 'records') self.applyFilters();
+                if (self.currentPage === 'dashboard') self.loadDashboard();
+                self.showNotify(recordId ? 'Запись обновлена' : 'Запись создана', 'success');
             }
         });
     },
@@ -1038,10 +1182,10 @@ var App = {
 
     deleteRecord: function(id) {
         var self = this;
-        App.showConfirmModal('Удалить запись?', function() {
+        App.showConfirmModal('Удалить запись навсегда? Чтобы отменить визит, откройте запись и нажмите «Отменить запись».', function() {
             ws_globals.api.del('/records/' + id, function(res) {
                 if (!res.error) {
-                    self.loadRecords();
+                    self.applyFilters();
                 } else {
                     App.showNotify('Ошибка при удалении записи');
                 }
@@ -1050,104 +1194,177 @@ var App = {
     },
 
     showRecordDetail: function(id) {
-        var self = this;
-        ws_globals.api.get('/records/' + id, function(res) {
+        ws_globals.api.get('/records/' + id, res => {
             if (res.error) return;
-            var r = res.data;
-            var modal = document.getElementById('record-detail-modal');
-            var content = document.getElementById('record-detail-content');
-            if (!modal || !content) return;
-
-            var items = (r.items || []).map(function(i) {
-                var name = i.piercing_type_name;
-                var qty = i.quantity || 1;
-                return qty > 1 ? name + ' ×' + qty : name;
-            }).join(', ');
-
-            var dateStr = r.record_date ? ws_globals.formatDate(r.record_date) : '—';
-            var timeStr = r.record_time ? r.record_time.substring(0, 5) : '—';
-
-            var statusLabels = {
-                'active': 'Активная',
-                'clarification': 'Уточнение',
-                'completed': 'Завершена'
-            };
-            var statusText = statusLabels[r.status] || '';
-
-            // Кнопка смены статуса зависит от текущего
-            var statusActionsHtml = '';
-            if (r.status === 'active' || r.status === 'clarification') {
-                statusActionsHtml = '\
-                    <div class="detail-actions">\
-                        <button class="btn-status btn-status-complete" onclick="App.setRecordStatus(' + r.id + ',\'completed\')">✅ Завершить</button>\
-                    </div>';
-            } else if (r.status === 'completed') {
-                statusActionsHtml = '\
-                    <div class="detail-actions">\
-                        <button class="btn-status btn-status-active" onclick="App.setRecordStatus(' + r.id + ',\'active\')">🟢 Вернуть в активные</button>\
-                    </div>';
-            }
-
-            content.innerHTML = '\
-                <h2>Детали записи</h2>\
-                <div class="detail-grid">\
-                    <div class="detail-row">\
-                        <span class="detail-label">Клиент</span>\
-                        <span class="detail-value">' + self.escapeHtml(r.client_name || '') + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Описание</span>\
-                        <span class="detail-value">' + self.escapeHtml(r.description || '—') + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Дата</span>\
-                        <span class="detail-value">' + dateStr + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Время</span>\
-                        <span class="detail-value">' + timeStr + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Платформа</span>\
-                        <span class="detail-value">' + self.escapeHtml(r.platform_name || '—') + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Юзер платформы</span>\
-                        <span class="detail-value">' + self.escapeHtml(r.platform_user || '—') + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Пирсинг</span>\
-                        <span class="detail-value">' + items + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Сумма</span>\
-                        <span class="detail-value accent">' + ws_globals.formatMoney(r.total_price) + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Доход мастера</span>\
-                        <span class="detail-value success">' + ws_globals.formatMoney(r.total_master_income) + '</span>\
-                    </div>\
-                    <div class="detail-row">\
-                        <span class="detail-label">Статус</span>\
-                        <span class="detail-value"><span class="client-status client-status--' + (r.status || 'active') + '">' + statusText + '</span></span>\
-                    </div>\
-                </div>\
-                ' + statusActionsHtml + '\
-                <div class="btn-group">\
-                    <button class="btn-cancel" onclick="App.closeRecordDetail()">Закрыть</button>\
-                </div>';
-
-            modal.classList.add('active');
+            this.renderRecordDetail(res.data);
         });
     },
 
-    setRecordStatus: function(id, newStatus) {
+    renderRecordDetail: function(r) {
+        const modal = document.getElementById('record-detail-modal');
+        const content = document.getElementById('record-detail-content');
+        if (!content) return;
+
+        const done = r.status === 'completed';
+        const cancelled = r.status === 'cancelled';
+        const status = {active: 'Активная', clarification: 'На уточнении', completed: 'Завершена', cancelled: 'Отменена'};
+        const name = r.client_name || 'Без имени';
+        const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word.charAt(0)).join('').toUpperCase();
+        const contact = [r.platform_name, r.platform_user].filter(Boolean).join(' · ');
+        const date = r.record_date ? new Date(r.record_date + 'T12:00:00').toLocaleDateString('ru-RU', {
+            day: 'numeric', month: 'long', year: 'numeric'
+        }) : 'Дата не указана';
+        const time = r.record_time ? r.record_time.slice(0, 5) : 'Время не указано';
+        const total = Payments.cents(r.total_price);
+        const advance = Payments.cents(r.prepayment);
+        const balance = total - (r.prepayment_status === 'refunded' ? 0 : advance);
+        const second = Payments.cents(r.second_payment_amount);
+        const row = (title, cents) => `<div class="visit-row"><span>${this.escapeHtml(title)}</span><b>${Payments.money(cents)}</b></div>`;
+        let subtotal = 0;
+        const services = (r.items || []).map(item => {
+            const qty = Number(item.quantity) || 1;
+            const amount = Payments.cents(item.price_snapshot) * qty;
+            subtotal += amount;
+            return row(item.piercing_type_name + (qty > 1 ? ' × ' + qty : ''), amount);
+        }).join('');
+        const parts = [];
+        if (advance) parts.push(row('Предоплата · ' + Payments.methods[r.prepayment_method], advance));
+        if (advance && r.status === 'cancelled') parts.push(`<div class="refund-label ${r.prepayment_status || ''}">${Payments.policyLabel(r)}</div>`);
+        if (!cancelled && balance && (r.payment_method || done)) {
+            const prefix = done ? '' : 'План · ';
+            parts.push(row(prefix + (Payments.methods[r.payment_method] || 'Способ не указан'), balance - second));
+            if (second) parts.push(row(prefix + Payments.methods[r.second_payment_method], second));
+        }
+
+        content.oninput = null;
+        content.innerHTML = `
+            <header class="visit-heading">
+                <span class="client-status client-status--${r.status}">${status[r.status]}</span>
+                <button class="visit-close" aria-label="Закрыть" onclick="App.closeRecordDetail()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+                </button>
+            </header>
+            <div class="visit-client">
+                <span aria-hidden="true">${this.escapeHtml(initials)}</span>
+                <div><h2 id="visit-title">${this.escapeHtml(name)}</h2>${contact ? `<small>${this.escapeHtml(contact)}</small>` : ''}</div>
+            </div>
+            <div class="visit-time">
+                <span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18"/></svg>${date}</span>
+                <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${time}</span>
+            </div>
+            <div class="visit-consent">
+                <span>Согласие родителя</span><strong>${Studio.consentOptions[r.parent_consent]?.[0] || 'Не указано'}</strong>
+            </div>
+            ${r.description ? `<p class="visit-note">${this.escapeHtml(r.description)}</p>` : ''}
+            <section class="visit-services">
+                <h3>Услуги</h3>
+                ${services || 'Нет услуг'}
+                ${subtotal > total ? row('Скидка', total - subtotal) : ''}
+            </section>
+            <section class="visit-payment">
+                ${row('Стоимость услуг', total)}
+                ${parts.join('')}
+                <div class="visit-total">${cancelled
+                    ? row('Удержано', r.prepayment_status === 'non_refundable' ? advance : 0)
+                    : row(done || !balance ? 'Оплачено' : 'К оплате', done || !balance ? total : balance)}</div>
+                ${cancelled && advance ? '<button class="visit-refund">Изменить статус предоплаты</button>' : ''}
+            </section>
+            ${cancelled ? '' : `<div class="visit-income">${row('Доход мастера', Payments.cents(r.total_master_income))}</div>`}
+            <div class="visit-transitions">
+                ${cancelled ? '' : '<button class="visit-cancel">Отменить запись</button>'}
+                ${cancelled ? '<button class="visit-reopen">Вернуть в активные</button>' : ''}
+            </div>
+            <footer class="btn-group">
+                <button class="btn-cancel visit-edit">${this.icons.edit} Редактировать</button>
+                <button class="btn-save visit-next">${done ? 'Вернуть в активные' : 'Завершить запись'}</button>
+            </footer>`;
+        if (cancelled) {
+            content.querySelector('.visit-reopen').onclick = () => this.setRecordStatus(r.id, 'active');
+            if (advance) content.querySelector('.visit-refund').onclick = () => this.showCancellation(r);
+        } else {
+            content.querySelector('.visit-cancel').onclick = () => this.showCancellation(r);
+        }
+        content.querySelector('.visit-edit').onclick = () => {
+            this.closeRecordDetail();
+            this.showRecordForm(r.id, r);
+        };
+        content.querySelector('.visit-next').onclick = () => {
+            if (done) this.setRecordStatus(r.id, 'active');
+            else this.showCheckout(r);
+        };
+        modal.classList.add('active');
+        content.onkeydown = event => {
+            if (event.key === 'Escape') this.closeRecordDetail();
+        };
+        content.scrollTop = 0;
+        content.focus({preventScroll: true});
+    },
+
+    showCancellation: function(r) {
+        const content = document.getElementById('record-detail-content');
+        const editing = r.status === 'cancelled';
+        const amount = Payments.cents(r.prepayment);
+        const choices = [
+            ['refundable', 'Возвратная', 'Предоплата возвращается клиенту'],
+            ['non_refundable', 'Невозвратная', 'Предоплата остаётся у мастера']
+        ];
+        content.innerHTML = `
+            <h2 id="visit-title">${editing ? 'Статус предоплаты' : 'Отменить запись?'}</h2>
+            <p class="cancel-client">${this.escapeHtml(r.client_name)} · ${r.record_date ? ws_globals.formatDate(r.record_date) : 'Без даты'} ${r.record_time?.slice(0,5) || ''}</p>
+            ${amount ? `<div class="pay-line">Предоплата · ${Payments.methods[r.prepayment_method]} <strong>${Payments.money(amount)}</strong></div>
+                <div class="refund-choices">${choices.map(([value, title, info]) => `
+                    <label><input type="radio" name="refund" value="${value}" ${value === r.prepayment_status ? 'checked' : ''}>
+                        <span><b>${title}</b><small>${info}</small></span></label>`).join('')}</div>
+                <p class="cancel-note">Отметка меняет только учёт. Деньги автоматически не переводятся.</p>`
+                : '<p class="cancel-note">Предоплаты нет. Запись можно будет восстановить из вкладки «Отменённые».</p>'}
+            <footer class="btn-group">
+                <button class="btn-cancel">Назад</button>
+                <button class="btn-save">${editing ? 'Сохранить' : 'Отменить запись'}</button>
+            </footer>`;
+        const selected = () => content.querySelector('[name=refund]:checked')?.value;
+        const save = content.querySelector('.btn-save');
+        save.disabled = !!amount && !selected();
+        content.oninput = () => { save.disabled = false; };
+        content.querySelector('.btn-cancel').onclick = () => this.renderRecordDetail(r);
+        save.onclick = () => this.setRecordStatus(r.id, 'cancelled', {prepayment_status: selected() || null});
+        content.scrollTop = 0;
+        content.focus({preventScroll:true});
+    },
+
+    showCheckout: function(r) {
+        const content = document.getElementById('record-detail-content');
+        content.innerHTML = `
+            <h2 id="visit-title">Завершение записи</h2>
+            <div class="payment-box" data-checkout="true"></div>
+            <footer class="btn-group">
+                <button class="btn-cancel">Назад</button>
+                <button class="btn-save">Подтвердить</button>
+            </footer>`;
+        Payments.mount(content.querySelector('.payment-box'), r, () => Payments.cents(r.total_price));
+        content.querySelector('.btn-cancel').onclick = () => this.renderRecordDetail(r);
+        content.querySelector('.btn-save').onclick = () => this.setRecordStatus(r.id, 'completed');
+        content.scrollTop = 0;
+        content.focus({preventScroll: true});
+    },
+
+    setRecordStatus: function(id, newStatus, extra = {}) {
         var self = this;
-        ws_globals.api.put('/records/' + id, {status: newStatus}, function(res) {
-            if (!res.error) {
+        var data = {status: newStatus, ...extra};
+        if (newStatus === 'completed') {
+            var payments = document.querySelector('#record-detail-content .payment-box').readPayments();
+            if (!payments) return;
+            Object.assign(data, payments);
+        }
+        const content = document.getElementById('record-detail-content');
+        content.inert = true;
+        ws_globals.api.put('/records/' + id, data, function(res) {
+            content.inert = false;
+            if (!res.error && content.isConnected) {
                 self.closeRecordDetail();
-                self.loadRecords();
-                App.showNotify('Статус обновлён', 'success');
+                self.applyFilters();
+                const messages = {active: 'Запись возвращена в активные', completed: 'Запись завершена',
+                    cancelled: self.recordsStatusFilter === 'cancelled' ? 'Статус предоплаты обновлён' : 'Запись отменена'};
+                App.showNotify(messages[newStatus], 'success');
             }
         });
     },
@@ -1170,6 +1387,7 @@ var App = {
         fetch('/app/views/tabs/' + tab + '.php' + this.buildQuery())
             .then(function(r) { return r.text(); })
             .then(function(html) {
+                if (document.querySelector('.admin-tab.active')?.dataset.tab !== tab) return;
                 content.innerHTML = html;
                 switch (tab) {
                     case 'piercing': self.loadPiercingTypes(); break;
@@ -1188,7 +1406,7 @@ var App = {
         var self = this;
         ws_globals.api.get('/piercing-types', function(res) {
             if (res.error) return;
-            self.renderPiercingTypes(res.data || []);
+            if (document.querySelector('.admin-tab.active')?.dataset.tab === 'piercing') self.renderPiercingTypes(res.data || []);
         });
     },
 
@@ -1196,30 +1414,7 @@ var App = {
         var content = document.getElementById('admin-content');
         if (!content) return;
 
-        var html = '\
-            <div class="table-card-wrapper">\
-                <div class="table-card">\
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">\
-                        <h3 style="margin:0">Виды пирсинга</h3>\
-                        <button class="btn-add" onclick="App.showPiercingTypeModal()">+ Добавить</button>\
-                    </div>\
-                    <table>\
-                        <thead><tr><th>Название</th><th>Описание</th><th>Цена по умолчанию</th><th>Действия</th></tr></thead>\
-                        <tbody>';
-
-        types.forEach(function(t) {
-            html += '<tr>\
-                <td data-label="Название">' + t.name + '</td>\
-                <td data-label="Описание">' + (t.description || '—') + '</td>\
-                <td data-label="Цена">' + ws_globals.formatMoney(t.default_price || 0) + '</td>\
-                <td data-label="Действия">\
-                    <button class="btn-action" onclick="App.editPiercingType(' + t.id + ')" title="Редактировать">✏️</button>\
-                    <button class="btn-action" onclick="App.deletePiercingType(' + t.id + ')" title="Удалить">🗑️</button>\
-                </td></tr>';
-        });
-
-        html += '</tbody></table></div></div>';
-        content.innerHTML = html;
+        content.innerHTML = Studio.catalog(types, 'PiercingType');
     },
 
     showPiercingTypeModal: function(editData) {
@@ -1326,7 +1521,7 @@ var App = {
         var self = this;
         ws_globals.api.get('/platforms', function(res) {
             if (res.error) return;
-            self.renderPlatforms(res.data || []);
+            if (document.querySelector('.admin-tab.active')?.dataset.tab === 'platforms') self.renderPlatforms(res.data || []);
         });
     },
 
@@ -1334,28 +1529,7 @@ var App = {
         var content = document.getElementById('admin-content');
         if (!content) return;
 
-        var html = '\
-            <div class="table-card-wrapper">\
-                <div class="table-card">\
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">\
-                        <h3 style="margin:0">Платформы</h3>\
-                        <button class="btn-add" onclick="App.showPlatformModal()">+ Добавить</button>\
-                    </div>\
-                    <table>\
-                        <thead><tr><th>Название</th><th>Действия</th></tr></thead>\
-                        <tbody>';
-
-        platforms.forEach(function(p) {
-            html += '<tr>\
-                <td data-label="Название">' + p.name + '</td>\
-                <td data-label="Действия">\
-                    <button class="btn-action" onclick="App.editPlatform(' + p.id + ')" title="Редактировать">✏️</button>\
-                    <button class="btn-action" onclick="App.deletePlatform(' + p.id + ')" title="Удалить">🗑️</button>\
-                </td></tr>';
-        });
-
-        html += '</tbody></table></div></div>';
-        content.innerHTML = html;
+        content.innerHTML = Studio.catalog(platforms, 'Platform');
     },
 
     showPlatformModal: function(editData) {
@@ -1545,7 +1719,7 @@ var App = {
 
         var formContent = document.getElementById('prices-form-content') || document.getElementById('record-form-content');
 
-        var html = '<h2>💰 Цены периода</h2>';
+        var html = '<h2>Цены периода</h2>';
         html += '<div style="max-height:400px;overflow-y:auto">';
 
         items.forEach(function(item) {
@@ -1613,7 +1787,7 @@ var App = {
         content.innerHTML = '\
             <div class="table-card-wrapper">\
                 <div class="table-card">\
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">\
+                    <div class="table-heading">\
                         <h3 style="margin:0">Расходы мастера</h3>\
                         <button class="btn-add" onclick="App.showExpenseModal()">+ Добавить расход</button>\
                     </div>\
@@ -1640,21 +1814,27 @@ var App = {
         if (!tbody) return;
 
         if (expenses.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-secondary)">Нет расходов</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5">' + Studio.empty('Пока нет расходов') + '</td></tr>';
             return;
         }
+
+        const sum = expenses.reduce((value, e) => value + Payments.cents(e.amount), 0);
+        const info = document.createElement('div');
+        info.className = 'expense-info';
+        info.textContent = 'Всего расходов · ' + Payments.money(sum);
+        tbody.closest('table').before(info);
 
         var html = '';
         expenses.forEach(function(e) {
             html += '\
                 <tr>\
-                    <td data-label="Название">' + e.item_name + '</td>\
+                    <td data-label="Название">' + App.escapeHtml(e.item_name) + '</td>\
                     <td data-label="Сумма" style="color:var(--warning);font-weight:600">' + ws_globals.formatMoney(e.amount) + '</td>\
                     <td data-label="Дата">' + ws_globals.formatDate(e.expense_date) + '</td>\
-                    <td data-label="Комментарий">' + (e.comment || '—') + '</td>\
+                    <td data-label="Комментарий">' + App.escapeHtml(e.comment || '—') + '</td>\
                     <td data-label="Действия">\
-                        <button class="btn-action" onclick="App.editExpense(' + e.id + ')" title="Редактировать">✏️</button>\
-                        <button class="btn-action" onclick="App.deleteExpense(' + e.id + ')" title="Удалить">🗑️</button>\
+                        <button class="btn-action" onclick="App.editExpense(' + e.id + ')" title="Редактировать">' + App.icons.edit + '</button>\
+                        <button class="btn-action" onclick="App.deleteExpense(' + e.id + ')" title="Удалить">' + App.icons.delete + '</button>\
                     </td>\
                 </tr>';
         });
@@ -1775,7 +1955,7 @@ var App = {
     },
 
     // ============================================================
-    // Настройки: периоды цен + процент мастера
+    // Настройки: периоды цен
     // ============================================================
 
     loadSettings: function() {
@@ -1783,39 +1963,12 @@ var App = {
         var content = document.getElementById('admin-content');
         if (!content) return;
 
-        // Загружаем оба набора данных параллельно
-        var periodsData = null;
-        var settingsData = null;
-
-        function renderWhenReady() {
-            if (periodsData !== null && settingsData !== null) {
-                self.renderSettings(periodsData, settingsData);
-            }
-        }
-
         ws_globals.api.get('/pricing-periods', function(res) {
-            periodsData = res.error ? [] : (res.data || []);
-            renderWhenReady();
-        });
-
-        ws_globals.api.get('/master-settings', function(res) {
-            settingsData = res.error ? null : (res.data || {});
-            renderWhenReady();
+            self.renderSettings(res.error ? [] : (res.data || []));
         });
     },
 
-    renderSettings: function(periods, settings) {
-        var content = document.getElementById('admin-content');
-        if (!content) return;
-
-        var pct = (settings && settings.percentage_value) || 50;
-
-        // Оборачиваем содержимое в table-card-wrapper, если его нет
-        var wrapper = content.querySelector('.table-card-wrapper');
-        if (!wrapper) {
-            // settings.php уже содержит wrapper, ничего не делаем
-        }
-
+    renderSettings: function(periods) {
         // Обновляем таблицу периодов
         var periodsBody = document.getElementById('periods-body');
         if (periodsBody) {
@@ -1829,60 +1982,15 @@ var App = {
                         <td data-label="Конец">' + (p.end_date || '∞') + '</td>\
                         <td data-label="Скидка">' + p.discount_percent + '%</td>\
                         <td data-label="Действия">\
-                            <button class="btn-action" onclick="App.editPeriod(' + p.id + ')" title="Редактировать">✏️</button>\
-                            <button class="btn-action" onclick="App.editPeriodPrices(' + p.id + ')" title="Цены">💰</button>\
-                            <button class="btn-action btn-action--delete" onclick="App.deletePeriod(' + p.id + ')" title="Удалить">🗑️</button>\
+                            <button class="btn-action" onclick="App.editPeriod(' + p.id + ')" title="Редактировать">' + App.icons.edit + '</button>\
+                            <button class="btn-action" onclick="App.editPeriodPrices(' + p.id + ')" title="Цены">' + App.icons.price + '</button>\
+                            <button class="btn-action btn-action--delete" onclick="App.deletePeriod(' + p.id + ')" title="Удалить">' + App.icons.delete + '</button>\
                         </td></tr>';
                 });
                 periodsBody.innerHTML = html;
             }
         }
 
-        // Обновляем настройки мастера
-        var pctInput = document.getElementById('f-master-pct');
-        if (pctInput) {
-            pctInput.value = pct;
-        }
-
-        var pctExample = document.getElementById('master-pct-example');
-        var expenseExample = document.getElementById('master-expense-example');
-        var incomeExample = document.getElementById('master-income-example');
-        if (pctExample) pctExample.textContent = pct;
-        if (expenseExample) expenseExample.textContent = 1000 * pct / 100;
-        if (incomeExample) incomeExample.textContent = 1000 - 1000 * pct / 100;
-
-        // Очищаем сообщение о сохранении
-        var msgEl = document.getElementById('master-settings-msg');
-        if (msgEl) msgEl.innerHTML = '';
-    },
-
-    // ============================================================
-    // Сохранение процента мастера
-    // ============================================================
-
-    saveMasterSettings: function() {
-        var pct = parseFloat(document.getElementById('f-master-pct').value) || 0;
-        if (pct < 0 || pct > 100) {
-            alert('Введите процент от 0 до 100');
-            return;
-        }
-
-        var msgEl = document.getElementById('master-settings-msg');
-        msgEl.innerHTML = 'Сохранение...';
-        msgEl.style.color = 'var(--text-secondary)';
-
-        ws_globals.api.put('/master-settings', {
-            mode: 'percentage',
-            percentage_value: pct
-        }, function(res) {
-            if (!res.error) {
-                msgEl.innerHTML = '✅ Процент сохранён: ' + pct + '%';
-                msgEl.style.color = 'var(--success)';
-            } else {
-                msgEl.innerHTML = '❌ Ошибка: ' + (res.message || 'неизвестная ошибка');
-                msgEl.style.color = 'var(--accent)';
-            }
-        });
     },
 
     // ============================================================
@@ -1951,6 +2059,7 @@ var App = {
         }
         var toast = document.createElement('div');
         toast.className = 'toast toast-' + type;
+        toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
         toast.textContent = message;
         container.appendChild(toast);
         setTimeout(function() {

@@ -8,14 +8,18 @@ require __DIR__ . '/../layout/nav.php';
 ?>
 <div class="records-container">
     <div class="records-header">
-        <h1>📋 Записи клиентов</h1>
+        <h1>Записи клиентов</h1>
+        <button class="filter-toggle" aria-expanded="false" aria-controls="record-filters" onclick="App.toggleFilters()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"/></svg>Фильтры<span></span>
+        </button>
         <button class="btn-add" onclick="App.showRecordForm()">+ Новая запись</button>
     </div>
     <div class="records-tabs">
-        <button class="records-tab active" data-status="active" onclick="App.switchRecordsTab('active')">📋 Активные</button>
-        <button class="records-tab" data-status="completed" onclick="App.switchRecordsTab('completed')">✅ Завершённые</button>
+        <button class="records-tab active" data-status="active" onclick="App.switchRecordsTab('active')">Активные</button>
+        <button class="records-tab" data-status="completed" onclick="App.switchRecordsTab('completed')">Завершённые</button>
+        <button class="records-tab" data-status="cancelled" onclick="App.switchRecordsTab('cancelled')">Отменённые</button>
     </div>
-    <div class="records-filters">
+    <form id="record-filters" class="records-filters" onsubmit="event.preventDefault(); App.applyFilters()">
         <div class="filter-group">
             <label for="filter-date-from">Дата с</label>
             <input type="date" id="filter-date-from">
@@ -29,37 +33,24 @@ require __DIR__ . '/../layout/nav.php';
             <input type="text" id="filter-search" placeholder="Имя клиента...">
         </div>
         <div class="filter-actions">
-            <button class="btn-filter" onclick="App.applyFilters()">🔍 Применить</button>
-            <button class="btn-filter-reset" onclick="App.resetFilters()">Сбросить</button>
+            <button class="btn-filter" type="submit">Применить</button>
+            <button class="btn-filter-reset" type="button" onclick="App.resetFilters()">Сбросить</button>
         </div>
-    </div>
-    <div class="table-card-wrapper">
-        <div class="table-card">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Клиент</th>
-                        <th>Описание</th>
-                        <th>Дата</th>
-                        <th>Время</th>
-                        <th>Пирсинг</th>
-                        <th>Действия</th>
-                    </tr>
-                </thead>
-                <tbody id="records-body">
-                    <tr><td colspan="6" style="text-align:center;color:var(--text-secondary)">Загрузка...</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </div>
-</div>
-<div class="modal-overlay" id="record-modal">
-    <div class="modal-wrapper">
-        <div class="modal" id="record-form-content"></div>
-    </div>
+    </form>
+    <div id="records-body" aria-live="polite">Загрузка...</div>
 </div>
 <div class="modal-overlay" id="record-detail-modal">
     <div class="modal-wrapper">
-        <div class="modal" id="record-detail-content"></div>
+        <div class="modal" id="record-detail-content" role="dialog" aria-modal="true" aria-labelledby="visit-title" tabindex="-1"></div>
     </div>
-</div>
+</div><dialog id="consent-dialog" aria-labelledby="consent-heading">
+    <form>
+        <h2 id="consent-heading">Согласие родителя</h2>
+        <p></p>
+        <div class="consent-options"></div>
+        <footer>
+            <button type="button" class="btn-cancel" onclick="this.closest('dialog').close()">Отмена</button>
+            <button type="submit" class="btn-save">Сохранить</button>
+        </footer>
+    </form>
+</dialog>

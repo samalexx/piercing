@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 520">
+  <defs>
+    <path id="star" d="M0-12C1-3 2-1 10 0C2 1 1 3 0 12C-1 3-2 1-10 0C-2-1-1-3 0-12Z" fill="#fff" stroke="#d58cba" stroke-width="1.2"/>
+  </defs>
+  <g opacity=".85">
+    <use href="#star" transform="translate(68 74) scale(.66)"/>
+    <use href="#star" transform="translate(267 143) scale(.88)"/>
+    <use href="#star" transform="translate(301 116) scale(.32)"/>
+    <use href="#star" transform="translate(485 49) scale(.45)"/>
+    <use href="#star" transform="translate(548 242) scale(.75)"/>
+    <use href="#star" transform="translate(137 329) scale(.48)"/>
+    <use href="#star" transform="translate(364 399)"/>
+    <use href="#star" transform="translate(572 467) scale(.38)"/>
+  </g>
+  <g opacity=".5">
+    <use href="#star" transform="translate(155 205) scale(.33)"/>
+    <use href="#star" transform="translate(421 189) scale(.42)"/>
+    <use href="#star" transform="translate(591 110) scale(.28)"/>
+    <use href="#star" transform="translate(47 422) scale(.38)"/>
+    <use href="#star" transform="translate(316 277) scale(.3)"/>
+    <use href="#star" transform="translate(228 492) scale(.54)"/>
+    <use href="#star" transform="translate(508 384) scale(.31)"/>
+  </g>
+  <g fill="#e1b4d2" opacity=".65">
+    <circle cx="181" cy="37" r="1.6"/><circle cx="339" cy="74" r="1"/>
+    <circle cx="76" cy="167" r="1"/><circle cx="563" cy="158" r="1.4"/>
+    <circle cx="28" cy="288" r="1.5"/><circle cx="447" cy="317" r="1.8"/>
+    <circle cx="234" cy="367" r="1.3"/><circle cx="617" cy="337" r="1"/>
+    <circle cx="338" cy="429" r="1.6"/><circle cx="413" cy="499" r="1"/>
+    <circle cx="109" cy="481" r="1.4"/><circle cx="204" cy="266" r="1"/>
+  </g>
+</svg>

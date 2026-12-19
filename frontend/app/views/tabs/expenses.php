@@ -1,7 +1,7 @@
 <div class="table-card-wrapper">
     <div class="table-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-            <h3 style="margin:0">💰 Расходы мастера</h3>
+        <div class="table-heading">
+            <h3 style="margin:0">Расходы мастера</h3>
             <button class="btn-add" onclick="App.showExpenseModal()">+ Добавить расход</button>
         </div>
         <table>

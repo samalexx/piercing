@@ -1,0 +1,198 @@
+@font-face {
+    font-family: Manrope;
+    src: url(../assets/manrope-latin-wght-normal.woff2) format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+@font-face {
+    font-family: Manrope;
+    src: url(../assets/manrope-cyrillic-wght-normal.woff2) format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+    unicode-range: U+0400-045F, U+2116;
+}
+*, *::before, *::after { box-sizing: border-box }
+button, input, select, textarea { font: inherit }
+button { cursor: pointer }
+button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+button:disabled { opacity: .6; cursor: wait }
+svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.brand {
+    display: block;
+    overflow: hidden;
+    aspect-ratio: 1612 / 565;
+    background: transparent;
+    border: 0;
+    padding: 0;
+}
+.brand img {
+    display: block;
+    width: 158.81%;
+    transform: translate(-7.46%, -20.52%);
+}
+.login-container {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    position: relative;
+    isolation: isolate;
+    padding: 72px 16px;
+    background: var(--stars), radial-gradient(ellipse at 87% 29%, var(--glow), transparent 36%),
+        radial-gradient(ellipse at 12% 72%, var(--glow), transparent 36%), var(--bg-primary);
+}
+.login-container::before, .login-container::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+}
+.login-container::before {
+    background: url(../assets/silk.svg) center / 100% 100% no-repeat;
+    opacity: var(--silk-opacity);
+    filter: saturate(.5);
+}
+.login-container::after {
+    background: url(../assets/sparkles.svg) 16% 64% / 74px no-repeat,
+        url(../assets/sparkles.svg) 84% 32% / 68px no-repeat,
+        url(../assets/sparkles.svg) 25% 27% / 44px no-repeat,
+        url(../assets/sparkles.svg) 77% 76% / 46px no-repeat;
+}
+.theme-toggle {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    border-radius: 50%;
+    border: 1px solid var(--field-border);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+.theme-toggle:hover { color: var(--accent); background: var(--bg-card) }
+.theme-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+:root[data-theme=light] .sun, :root[data-theme=dark] .moon { display: none }
+.login-container > .theme-toggle { position: absolute; right: clamp(16px, 3vw, 44px); top: clamp(16px, 3vw, 32px) }
+.login-card {
+    width: min(100%, 440px);
+    padding: 42px 42px 44px;
+    border: 1px solid var(--border);
+    border-radius: 30px;
+    background: var(--bg-secondary);
+    box-shadow: 0 20px 70px var(--shadow);
+}
+.login-card .brand { width: min(225px, 82%); margin: 0 auto }
+.login-card h1 {
+    text-align: center;
+    font-size: 24px;
+    letter-spacing: -.04em;
+    margin: 25px 0 26px;
+    font-weight: 800;
+}
+.login-card label { display: block; font-size: 14px; font-weight: 650; margin-bottom: 8px }
+.login-field { position: relative; margin-bottom: 20px; color: var(--text-secondary) }
+.login-field > svg { position: absolute; top: 16px; left: 16px; pointer-events: none }
+.login-field input {
+    width: 100%;
+    height: 52px;
+    border: 1px solid var(--field-border);
+    border-radius: 13px;
+    padding: 0 46px;
+    color: var(--text-primary);
+    font-size: 15px;
+    background: var(--bg-input);
+}
+.login-field input::placeholder { color: var(--text-secondary) }
+.login-field:focus-within { color: var(--accent) }
+.login-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px #cb79ab24 }
+.password-toggle {
+    position: absolute;
+    right: 3px;
+    top: 3px;
+    width: 46px;
+    height: 46px;
+    display: grid;
+    place-items: center;
+    border: none;
+    background: none;
+    color: inherit;
+}
+.password-toggle[aria-pressed=false] .slash { display: none }
+.btn-login {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 30px;
+    background: var(--action);
+    color: var(--action-text);
+    width: 100%;
+    height: 54px;
+    font-weight: 800;
+    font-size: 17px;
+    border-radius: 14px;
+    border: 0;
+
+}
+.btn-login::after {
+    content: "";
+    width: 19px;
+    height: 18px;
+    background: currentColor;
+    clip-path: polygon(0 45%, 80% 45%, 48% 13%, 56% 5%, 100% 50%, 56% 95%, 48% 87%, 80% 55%, 0 55%);
+}
+.btn-login:hover { filter: brightness(.92) }
+.error-msg { color: var(--danger); text-align: center; font-size: 14px }
+.error-msg:not(:empty) { margin-top: 18px }
+@media (max-width: 640px) {
+    .login-container::before { background-size: 160% 100% }
+    .login-card { padding: 32px clamp(20px, 6vw, 36px); border-radius: 24px }
+    .login-card .brand { width: min(195px, 80%) }
+    .login-card h1 { font-size: 22px; margin: 20px 0 }
+    .login-field input { font-size: 16px }
+
+}
+
+.nav-bar-wrapper { background: var(--bg-secondary); border-bottom: 1px solid var(--border) }
+.nav-bar, .nav-links, .nav-link, .user-info { display: flex; align-items: center }
+.nav-bar { max-width: 1320px; margin: auto; padding: 16px var(--space-lg); gap: 4vw }
+.nav-bar .brand { width: 132px; flex: none }
+.nav-links, .user-info { gap: 8px }
+.nav-link, .btn-logout {
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 14px;
+    font-weight: 650;
+    padding: 11px 16px;
+    border: none;
+    border-radius: 12px;
+    gap: 8px;
+}
+.nav-link.active, .nav-link:hover, .btn-logout:hover { background: var(--bg-card); color: var(--accent) }
+.user-info { margin-left: auto; font-size: 14px; min-width: 0 }
+#nav-username { text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.btn-logout { border: 1px solid var(--border) }
+@media (max-width: 860px) {
+    .nav-bar { flex-wrap: wrap; gap: 12px; padding: 12px 14px }
+    .nav-bar .brand { width: 110px }
+    .user-info { max-width: 55% }
+    .btn-logout { padding: 8px 12px }
+}
+@media (max-width: 760px) {
+    .login-container::after {
+        background: url(../assets/sparkles.svg) 10% 9% / 58px no-repeat,
+            url(../assets/sparkles.svg) 90% 92% / 58px no-repeat;
+    }
+}
+@media (max-width: 380px) {
+    #nav-username { display: none }
+}

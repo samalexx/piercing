@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 78">
+  <defs>
+    <path id="star" d="M0-24C2-5 4-3 19 0C4 2 2 5 0 24C-2 5-4 3-19 0C-4-3-2-5 0-24Z" fill="white" stroke="#cb79ab" stroke-opacity=".72" stroke-width="1.6"/>
+  </defs>
+  <use href="#star" transform="translate(30 41)"/>
+  <use href="#star" transform="translate(59 15) scale(.5)"/>
+  <use href="#star" transform="translate(61 60) scale(.33)"/>
+</svg>

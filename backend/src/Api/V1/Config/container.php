@@ -56,9 +56,6 @@ $container->set(RouterInterface::class, function () {
     $router->add('PUT', '/api/v1/master-expenses/{id}', \App\Api\V1\Controller\MasterExpenseController::class, 'update');
     $router->add('DELETE', '/api/v1/master-expenses/{id}', \App\Api\V1\Controller\MasterExpenseController::class, 'delete');
 
-    // Master settings
-    $router->add('GET', '/api/v1/master-settings', \App\Api\V1\Controller\MasterSettingsController::class, 'get');
-    $router->add('PUT', '/api/v1/master-settings', \App\Api\V1\Controller\MasterSettingsController::class, 'update');
 
     return $router;
 });

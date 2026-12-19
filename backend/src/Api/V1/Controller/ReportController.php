@@ -78,7 +78,7 @@ class ReportController extends AbstractController
 
         $db = Database::connect();
 
-        $statusSql = '';
+        $statusSql = " AND r.status <> 'cancelled'";
         $statusBinding = [];
         if ($status !== 'all') {
             $statusSql = ' AND r.status = :status';

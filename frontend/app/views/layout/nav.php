@@ -1,18 +1,31 @@
 <div class="nav-bar-wrapper">
     <nav class="nav-bar">
-        <div class="nav-brand">💉 Soroush Dashboard</div>
+        <button class="brand" aria-label="Soroush — Дашборд" onclick="App.navigate('dashboard')"><img src="/app/assets/soroush.png" alt="Soroush"></button>
         <div class="nav-links">
-            <a class="nav-link<?= $activePage === 'dashboard' ? ' active' : '' ?>" onclick="App.navigate('dashboard')">📊 Дашборд</a>
-            <a class="nav-link<?= $activePage === 'records' ? ' active' : '' ?>" onclick="App.navigate('records')">📋 Записи</a>
-            <a class="nav-link<?= $activePage === 'admin' ? ' active' : '' ?>" onclick="App.navigate('admin')">⚙️ Админка</a>
+            <?php foreach ([
+                'dashboard' => ['Главная', 'M4 4h6v9H4zM14 4h6v5h-6zM4 17h6v3H4zM14 13h6v7h-6z'],
+                'records' => ['Записи', 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 15h2m4 0h2'],
+                'admin' => ['Управление', 'M3 7h4m6 0h8M3 17h8m6 0h4M7 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M11 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0']
+            ] as $page => [$name, $icon]): ?>
+                <?php if ($page === 'admin'): ?>
+                    <button class="quick-add" aria-label="Новая запись" onclick="App.showRecordForm()">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                    </button>
+                <?php endif ?>
+                <button class="nav-link<?= $activePage === $page ? ' active' : '' ?>" onclick="App.navigate('<?= $page ?>')">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="<?= $icon ?>"/></svg><?= $name ?>
+                </button>
+            <?php endforeach ?>
         </div>
-        <div class="nav-spacer"></div>
         <div class="user-info">
+            <?php require __DIR__ . '/theme.php'; ?>
             <span id="nav-username"></span>
             <button class="btn-logout" onclick="App.handleLogout()">Выйти</button>
         </div>
     </nav>
 </div>
-<script>
-document.getElementById('nav-username').textContent = ws_globals.currentUser ? ws_globals.currentUser.username : '';
-</script>
+<div class="modal-overlay" id="record-modal">
+    <div class="modal-wrapper">
+        <div class="modal" id="record-form-content"></div>
+    </div>
+</div>

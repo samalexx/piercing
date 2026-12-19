@@ -57,19 +57,6 @@ CREATE TABLE IF NOT EXISTS pricing_period_items (
     UNIQUE KEY uq_period_type (pricing_period_id, piercing_type_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Master settings (singleton — always 1 row)
-CREATE TABLE IF NOT EXISTS master_settings (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    mode ENUM('percentage', 'fixed') NOT NULL DEFAULT 'percentage',
-    percentage_value DECIMAL(5,2) NULL DEFAULT NULL,
-    fixed_amount DECIMAL(10,2) NULL DEFAULT NULL,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-INSERT INTO master_settings (id, mode, percentage_value, fixed_amount)
-VALUES (1, 'percentage', 50.00, NULL)
-ON DUPLICATE KEY UPDATE id=id;
-
 -- 7. Records
 CREATE TABLE IF NOT EXISTS records (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -79,10 +66,17 @@ CREATE TABLE IF NOT EXISTS records (
     record_time TIME NULL,
     platform_id INT NULL,
     platform_user VARCHAR(255) NULL,
+    parent_consent ENUM('not_required','written','in_person') NULL,
+    prepayment_status ENUM('refundable','non_refundable','refunded') NULL,
+    prepayment DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    prepayment_method ENUM('cash','transfer') NULL,
+    payment_method ENUM('cash','transfer') NULL,
+    second_payment_method ENUM('cash','transfer') NULL,
+    second_payment_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     total_price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     total_master_income DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     pricing_period_id INT NULL,
-    status ENUM('active', 'clarification', 'completed') NOT NULL DEFAULT 'active',
+    status ENUM('active', 'clarification', 'completed', 'cancelled') NOT NULL DEFAULT 'active',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (platform_id) REFERENCES platforms(id) ON DELETE SET NULL,
     FOREIGN KEY (pricing_period_id) REFERENCES pricing_periods(id) ON DELETE SET NULL

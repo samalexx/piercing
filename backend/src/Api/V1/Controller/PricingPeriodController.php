@@ -87,7 +87,7 @@ class PricingPeriodController extends AbstractController
 
         $db = Database::connect();
         $stmt = $db->prepare('
-            SELECT ppi.id, ppi.piercing_type_id, pt.name as piercing_type_name, ppi.price, ppi.master_percentage
+            SELECT ppi.id, ppi.piercing_type_id, pt.name as piercing_type_name, ppi.price
             FROM pricing_period_items ppi
             JOIN piercing_types pt ON pt.id = ppi.piercing_type_id
             WHERE ppi.pricing_period_id = :period_id
@@ -114,13 +114,12 @@ class PricingPeriodController extends AbstractController
         try {
             $db->prepare('DELETE FROM pricing_period_items WHERE pricing_period_id = :pid')->execute([':pid' => $periodId]);
 
-            $stmt = $db->prepare('INSERT INTO pricing_period_items (pricing_period_id, piercing_type_id, price, master_percentage) VALUES (:pid, :ptid, :price, :mp)');
+            $stmt = $db->prepare('INSERT INTO pricing_period_items (pricing_period_id, piercing_type_id, price, master_percentage) VALUES (:pid, :ptid, :price, 0)');
             foreach ($items as $item) {
                 $stmt->execute([
                     ':pid'  => $periodId,
                     ':ptid' => (int)$item['piercing_type_id'],
                     ':price' => (float)$item['price'],
-                    ':mp'   => (float)$item['master_percentage'],
                 ]);
             }
 
