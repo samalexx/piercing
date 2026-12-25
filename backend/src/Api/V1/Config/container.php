@@ -57,6 +57,13 @@ $container->set(RouterInterface::class, function () {
     $router->add('DELETE', '/api/v1/master-expenses/{id}', \App\Api\V1\Controller\MasterExpenseController::class, 'delete');
 
 
+    // Gift certificates (all actions require the existing admin bearer token)
+    $router->add('GET', '/api/v1/gift-certificates', \App\Api\V1\Controller\GiftCertificateController::class, 'list');
+    $router->add('POST', '/api/v1/gift-certificates', \App\Api\V1\Controller\GiftCertificateController::class, 'create');
+    $router->add('POST', '/api/v1/gift-certificates/lookup', \App\Api\V1\Controller\GiftCertificateController::class, 'lookup');
+    $router->add('POST', '/api/v1/gift-certificates/redeem', \App\Api\V1\Controller\GiftCertificateController::class, 'redeem');
+    $router->add('GET', '/api/v1/gift-certificates/{id}', \App\Api\V1\Controller\GiftCertificateController::class, 'detail');
+
     return $router;
 });
 

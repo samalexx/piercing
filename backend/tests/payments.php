@@ -13,6 +13,12 @@ foreach (['records','record_items','piercing_types','pricing_periods','platforms
     $ddl = preg_replace("/,\s*CONSTRAINT [^\n,]+/", "", $ddl);
     $db->exec(str_replace("CREATE TABLE", "CREATE TEMPORARY TABLE", $ddl));
 }
+// Shadow the real certificate register as well; payment tests must see no live sales.
+$db->exec("CREATE TEMPORARY TABLE gift_certificates (id INT AUTO_INCREMENT PRIMARY KEY, amount DECIMAL(10,2) NOT NULL, public_code CHAR(32), status VARCHAR(16), issued_at DATETIME NOT NULL)");
+$db->exec("CREATE TEMPORARY TABLE gift_certificate_allocations (id INT AUTO_INCREMENT PRIMARY KEY, record_id INT NULL UNIQUE, gift_certificate_id INT, amount DECIMAL(10,2), state VARCHAR(16))");
+foreach (['records','record_items','piercing_types','pricing_periods','platforms','master_expenses','gift_certificates','gift_certificate_allocations'] as $table) {
+    if (!str_contains(strtoupper($db->query("SHOW CREATE TABLE $table")->fetchColumn(1)),'CREATE TEMPORARY TABLE')) throw new RuntimeException('Unsafe fixture target');
+}
 $db->exec("INSERT INTO piercing_types (id,name,default_price) VALUES (1,'Test', 2500)");
 $db->exec("INSERT INTO pricing_periods (start_date,discount_percent) VALUES (CURRENT_DATE - INTERVAL 1 DAY,10)");
 $records = new class extends RecordController {

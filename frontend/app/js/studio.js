@@ -3,6 +3,28 @@ const Studio = {
         return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
     },
 
+    certificateKind(r) {
+        const state = r.gift_certificate_state;
+        if (state === 'released') return 'released';
+        if (!['reserved','spent'].includes(state) || !(Number(r.gift_certificate_covered_amount)>0)) return '';
+        if (r.gift_certificate_reconciliation_required || r.status === 'cancelled') return 'review';
+        if (state === 'reserved' && r.gift_certificate_status === 'expired') return 'expired';
+        return 'gift';
+    },
+
+    certificateBadge(r) {
+        const kind=this.certificateKind(r);
+        if (!kind) return '';
+        const [label,title] = ({
+            gift:['По сертификату',r.gift_certificate_state==='spent'?'Оплата сертификатом — списан':'Оплата сертификатом — резерв'],
+            released:['Резерв снят','Резерв сертификата снят; оплата сертификатом не действует'],
+            review:['Сертификат: сверка','Сертификат требует сверки истории или резервов'],
+            expired:['Сертификат просрочен','Срок действия сертификата истёк, погашение недоступно']
+        })[kind];
+        const gift=this.icon('M3 8h18v4H3zM4 12h16v9H4zM12 8v13M12 8H8a2.5 2.5 0 1 1 2.5-2.5L12 8Zm0 0h4a2.5 2.5 0 1 0-2.5-2.5L12 8Z');
+        return `<span class="record-gift-badge record-gift-badge--${kind}" title="${title}">${gift}<span>${label}</span></span>`;
+    },
+
     consentOptions: {
         not_required: ['Согласие не требуется', 'Не требуется', 'M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12h8'],
         written: ['Письменное согласие', 'Письменное согласие', 'M6 3h8l5 5v4M14 3v6h5M6 3H4v18h6M8 9h2m-2 4h4m1 5 6-6 2 2-6 6-3 1z'],
@@ -73,7 +95,7 @@ const Studio = {
                 <div class="metric-label">${data.is_forecast ? 'Прогноз чистого дохода' : 'Чистый доход'}</div>
                 <div class="metric-value">${ws_globals.formatMoney(data.net_master_income || 0)}</div>
                 ${data.is_forecast ? `<div class="forecast-due">Осталось получить <b>${ws_globals.formatMoney(data.amount_due)}</b></div>` : ''}
-                <div class="average">Средний чек <b>${ws_globals.formatMoney(data.avg_price_per_record || 0)}</b></div>
+                <div class="average">Средний чек по записям <b>${ws_globals.formatMoney(data.avg_price_per_record || 0)}</b></div>
             </section>
             ${cards.map(([label, amount, icon], index) => `<section class="metric-card">
                 <div class="metric-label">${this.icon(icon)}${label}</div>
@@ -177,11 +199,12 @@ const Studio = {
         const id = Number(r.id);
         const name = r.client_name || 'Без имени';
         const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word.charAt(0)).join('').toUpperCase();
-        return `<article class="appointment" data-id="${id}">
+        return `<article class="appointment${this.certificateKind(r)==='gift'?' appointment--gift':''}" data-id="${id}">
             <button class="appointment-main" onclick="App.showRecordDetail(${id})">
                 <span class="slot">${r.record_time ? r.record_time.slice(0, 5) : '—:—'}</span>
                 <span class="avatar" aria-hidden="true">${App.escapeHtml(initials)}</span>
                 <span class="appointment-client"><strong>${App.escapeHtml(name)}</strong>
+                    ${this.certificateBadge(r)}
                     <span>${App.escapeHtml(services)}</span>
                     ${r.description ? `<small>${App.escapeHtml(r.description)}</small>` : ''}
                 </span>
@@ -191,7 +214,7 @@ const Studio = {
             <div class="agenda-actions">
                 ${this.consentBadge(r.parent_consent)}
                 <button class="btn-action" onclick="App.editRecord(${id})" title="Редактировать">${App.icons.edit}</button>
-                <button class="btn-action" onclick="App.deleteRecord(${id})" title="Удалить">${App.icons.delete}</button>
+                ${r.gift_certificate_state === 'spent' ? '' : `<button class="btn-action" onclick="App.deleteRecord(${id})" title="Удалить">${App.icons.delete}</button>`}
             </div>
         </article>`;
     },

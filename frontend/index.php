@@ -20,6 +20,7 @@ header('Expires: Wed, 11 Jan 1984 05:00:00 GMT');
     <link rel="icon" href="/app/assets/star.svg">
     <link rel="stylesheet" href="<?= ws_asset('app/css/brand.css') ?>">
     <link rel="stylesheet" href="<?= ws_asset('app/css/app.css') ?>">
+    <link rel="stylesheet" href="<?= ws_asset('app/css/certificates.css') ?>">
 
     <!-- Графики -->
     <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
@@ -29,6 +30,9 @@ header('Expires: Wed, 11 Jan 1984 05:00:00 GMT');
     <script src="<?= ws_asset('app/js/init.js') ?>"></script>
     <script src="<?= ws_asset('app/js/payments.js') ?>"></script>
     <script src="<?= ws_asset('app/js/studio.js') ?>"></script>
+    <script src="<?= ws_asset('app/js/vendor/qrcode-generator-1.4.4.js') ?>"></script>
+    <script src="<?= ws_asset('app/js/vendor/jsqr-1.4.0.js') ?>"></script>
+    <script src="<?= ws_asset('app/js/certificates.js') ?>"></script>
     <script src="<?= ws_asset('app/js/app.js') ?>"></script>
 </head>
 <body></body>

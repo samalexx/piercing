@@ -5,6 +5,7 @@
             <?php foreach ([
                 'dashboard' => ['Главная', 'M4 4h6v9H4zM14 4h6v5h-6zM4 17h6v3H4zM14 13h6v7h-6z'],
                 'records' => ['Записи', 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 15h2m4 0h2'],
+                'certificates' => ['Сертификаты', 'M3 8h18v4H3zM4 12h16v9H4zM12 8v13M12 8H8a2.5 2.5 0 1 1 2.5-2.5L12 8Zm0 0h4a2.5 2.5 0 1 0-2.5-2.5L12 8Z'],
                 'admin' => ['Управление', 'M3 7h4m6 0h8M3 17h8m6 0h4M7 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M11 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0']
             ] as $page => [$name, $icon]): ?>
                 <?php if ($page === 'admin'): ?>

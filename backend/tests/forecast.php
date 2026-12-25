@@ -11,6 +11,12 @@ foreach (['records','record_items','piercing_types','platforms','master_expenses
     $ddl = preg_replace("/,\s*CONSTRAINT [^\n,]+/", "", $ddl);
     $db->exec(str_replace("CREATE TABLE", "CREATE TEMPORARY TABLE", $ddl));
 }
+// Shadow the real certificate register as well; dashboard tests must see no live sales.
+$db->exec("CREATE TEMPORARY TABLE gift_certificates (id INT AUTO_INCREMENT PRIMARY KEY, amount DECIMAL(10,2) NOT NULL, public_code CHAR(32), status VARCHAR(16), issued_at DATETIME NOT NULL)");
+$db->exec("CREATE TEMPORARY TABLE gift_certificate_allocations (id INT AUTO_INCREMENT PRIMARY KEY, record_id INT NULL UNIQUE, gift_certificate_id INT, amount DECIMAL(10,2), state VARCHAR(16))");
+foreach (['records','record_items','piercing_types','platforms','master_expenses','gift_certificates','gift_certificate_allocations'] as $table) {
+    if (!str_contains(strtoupper($db->query("SHOW CREATE TABLE $table")->fetchColumn(1)),'CREATE TEMPORARY TABLE')) throw new RuntimeException('Unsafe fixture target');
+}
 $dashboard = new class extends DashboardController {
     protected function requireAuth(Request $request): array { return []; }
 };

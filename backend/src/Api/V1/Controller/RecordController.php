@@ -6,6 +6,7 @@ use Piercing\Framework\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use App\Config\Database;
+use App\Service\GiftCertificateLedger;
 
 class RecordController extends AbstractController
 {
@@ -37,10 +38,13 @@ class RecordController extends AbstractController
         if ($row['status'] === 'cancelled' && $advance && !$policy) {
             throw new \InvalidArgumentException('Укажите, что происходит с предоплатой');
         }
-        $balance = self::cents($row['total_price']) - ($policy === 'refunded' ? 0 : $advance);
+        $allocation = (new GiftCertificateLedger($db))->forRecord($id);
+        $covered = $allocation && in_array($allocation['state'], ['reserved','spent'], true)
+            ? GiftCertificateLedger::cents($allocation['amount']) : 0;
+        $balance = self::cents($row['total_price']) - $covered - ($policy === 'refunded' ? 0 : $advance);
         $second = self::cents($values['second_payment_amount']);
         if ($balance < 0) {
-            throw new \InvalidArgumentException('Предоплата больше стоимости услуг после скидки');
+            throw new \InvalidArgumentException($covered ? 'Предоплата больше доплаты после сертификата' : 'Предоплата больше стоимости услуг после скидки');
         }
         foreach (['prepayment_method', 'payment_method', 'second_payment_method'] as $field) {
             if (!in_array($values[$field], [null, 'cash', 'transfer'], true)) {
@@ -82,6 +86,79 @@ class RecordController extends AbstractController
             throw new \InvalidArgumentException('Введите неотрицательную сумму с точностью до копеек');
         }
         return (int)round((float)$value * 100);
+    }
+
+    private static function giftActor(array $user): int
+    {
+        $id = $user['user_id'] ?? null;
+        if (!is_int($id) || $id <= 0) throw new \InvalidArgumentException('Требуется авторизация для работы с сертификатом');
+        return $id;
+    }
+
+    /** Called under the record transaction, after recalculating discounted service price. */
+    private function syncCertificate(\PDO $db, int $id, array $data, array $user, ?string $previousStatus, bool $completing): int
+    {
+        $ledger = new GiftCertificateLedger($db);
+        $allocation = $ledger->forRecord($id);
+        $explicit = array_key_exists('gift_certificate_id',$data);
+        if (!$allocation && !$explicit) return 0;
+        $desired = $explicit ? GiftCertificateLedger::parseId($data['gift_certificate_id']) : ($allocation ? (int)$allocation['gift_certificate_id'] : null);
+        if ($completing && ($explicit && $desired !== ($allocation ? (int)$allocation['gift_certificate_id'] : null)
+            || $allocation && array_key_exists('items',$data))) {
+            throw new \DomainException('Измените сертификат или услуги в записи до подтверждения завершения',409);
+        }
+        if (!$allocation && $desired === null) return 0;
+        $actor = self::giftActor($user);
+        $stmt = $db->prepare('SELECT status, total_price, record_date FROM records WHERE id=? FOR UPDATE');
+        $stmt->execute([$id]);
+        $record = $stmt->fetch();
+        if (!$record) throw new \InvalidArgumentException('Запись не найдена');
+        if ($record['status'] === 'cancelled') {
+            if ($desired !== null && (!$allocation || $desired !== (int)$allocation['gift_certificate_id'])) {
+                throw new \InvalidArgumentException('Сначала верните запись в активные');
+            }
+            if ($allocation) $ledger->releaseRecord($id,$actor,$explicit && $desired===null);
+            return 0;
+        }
+        if ($previousStatus === 'completed' && $desired!==null) throw new \DomainException('Нельзя привязать сертификат задним числом к завершённой записи',409);
+        if ($completing && $previousStatus === 'cancelled' && $desired!==null) {
+            throw new \InvalidArgumentException('Сначала верните запись в активные и подтвердите резерв сертификата');
+        }
+        $expected = array_key_exists('gift_certificate_expected_amount',$data) && $data['gift_certificate_expected_amount']!==null
+            ? self::cents($data['gift_certificate_expected_amount']) : null;
+        return $ledger->reserveRecord($id,$desired,self::cents($record['total_price']),$record['record_date'],$actor,
+            !$completing && (isset($data['items']) || !$allocation || $desired!==(int)$allocation['gift_certificate_id']), $expected);
+    }
+
+    /** A spent visit has real paid history. Do not silently restore/alter it. */
+    private function validateSpentEdit(\PDO $db, array $previous, array &$data): bool
+    {
+        $allocation = (new GiftCertificateLedger($db))->forRecord((int)$previous['id']);
+        if (!$allocation || $allocation['state'] !== 'spent') return false;
+        $blocked = 'Сертификат по этой записи уже списан. Изменять дату, услуги, оплату, сертификат или статус нельзя без отдельной операции возврата.';
+        if (array_key_exists('status',$data) && $data['status'] !== $previous['status']) throw new \DomainException($blocked,409);
+        if (array_key_exists('record_date',$data) && $data['record_date'] !== $previous['record_date']) throw new \DomainException($blocked,409);
+        if (array_key_exists('gift_certificate_id',$data) && GiftCertificateLedger::parseId($data['gift_certificate_id']) !== (int)$allocation['gift_certificate_id']) throw new \DomainException($blocked,409);
+        if (array_key_exists('items',$data)) {
+            if (!is_array($data['items'])) throw new \DomainException($blocked,409);
+            $stmt=$db->prepare('SELECT piercing_type_id, quantity FROM record_items WHERE record_id=?');
+            $stmt->execute([(int)$previous['id']]);
+            $normalize=static function(array $items): array {
+                $out=[];
+                foreach($items as $item) $out[]=(int)$item['piercing_type_id'].':'.(int)$item['quantity'];
+                sort($out);
+                return $out;
+            };
+            if ($normalize($stmt->fetchAll()) !== $normalize($data['items'])) throw new \DomainException($blocked,409);
+            unset($data['items']); // keep stored price/discount snapshots on metadata-only edits
+        }
+        foreach (['prepayment','second_payment_amount'] as $field) {
+            if(array_key_exists($field,$data) && self::cents($data[$field])!==self::cents($previous[$field]))throw new \DomainException($blocked,409);
+        }
+        foreach (['prepayment_status','prepayment_method','payment_method','second_payment_method'] as $field) {
+            if(array_key_exists($field,$data) && $data[$field]!==$previous[$field])throw new \DomainException($blocked,409);
+        }
+        return true;
     }
 
     function list(Request $request): JsonResponse
@@ -147,14 +224,16 @@ class RecordController extends AbstractController
             ');
             $stmt->execute([':record_id' => $record['id']]);
             $record['items'] = $stmt->fetchAll();
+            $record += (new GiftCertificateLedger($db))->recordSummary((int)$record['id']);
         }
+        unset($record);
 
         return $this->success($records);
     }
 
     function create(Request $request): JsonResponse
     {
-        try { $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
+        try { $user = $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
 
         $data = $this->getJson($request);
         if (!in_array($data['parent_consent'] ?? null, self::CONSENT_OPTIONS, true)) {
@@ -251,6 +330,7 @@ class RecordController extends AbstractController
                 ':id'  => $recordId,
             ]);
 
+            $this->syncCertificate($db,$recordId,$data,$user,null,false);
             $this->savePayments($db, $recordId, $data);
             $db->commit();
 
@@ -267,7 +347,11 @@ class RecordController extends AbstractController
             $stmt->execute([':record_id' => $recordId]);
             $record['items'] = $stmt->fetchAll();
 
+            $record += (new GiftCertificateLedger($db))->recordSummary($recordId);
             return $this->success($record, 'Record created');
+        } catch (\DomainException $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            return $this->error($e->getMessage(),409);
         } catch (\InvalidArgumentException $e) {
             $db->rollBack();
             return $this->error($e->getMessage(), 422);
@@ -304,13 +388,14 @@ class RecordController extends AbstractController
         ');
         $stmt->execute([':record_id' => $id]);
         $record['items'] = $stmt->fetchAll();
+        $record += (new GiftCertificateLedger($db))->recordSummary($id);
 
         return $this->success($record);
     }
 
     function update(Request $request, array $params): JsonResponse
     {
-        try { $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
+        try { $user = $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
         $id = (int)($params['id'] ?? 0);
         if ($id <= 0) return $this->error('Invalid ID');
 
@@ -322,16 +407,18 @@ class RecordController extends AbstractController
 
         $db->beginTransaction();
         try {
-            $stmt = $db->prepare('SELECT status FROM records WHERE id = ? FOR UPDATE');
+            $stmt = $db->prepare('SELECT * FROM records WHERE id = ? FOR UPDATE');
             $stmt->execute([$id]);
-            $previousStatus = $stmt->fetchColumn();
-            if ($previousStatus === false) {
+            $previous = $stmt->fetch();
+            if (!$previous) {
                 $db->rollBack();
                 return $this->error('Запись не найдена', 404);
             }
             if (array_key_exists('status', $data) && !in_array($data['status'], ['active', 'clarification', 'completed', 'cancelled'], true)) {
                 throw new \InvalidArgumentException('Неизвестный статус записи');
             }
+            $previousStatus=$previous['status'];
+            $spentImmutable=$this->validateSpentEdit($db,$previous,$data);
             $completing = ($data['status'] ?? null) === 'completed' && $previousStatus !== 'completed';
 
             // Update scalar fields
@@ -423,14 +510,23 @@ class RecordController extends AbstractController
                 ]);
             }
 
-            if (array_keys($data) !== ['parent_consent']) {
+            if (!$spentImmutable && array_keys($data) !== ['parent_consent']) {
+                $coverage=$this->syncCertificate($db,$id,$data,$user,$previousStatus,$completing);
                 $this->savePayments($db, $id, $data, $completing);
+                if ($completing && $coverage>0) {
+                    (new GiftCertificateLedger($db))->spendReserved($id,self::giftActor($user));
+                }
             }
             $db->commit();
 
             $stmt = $db->prepare('SELECT * FROM records WHERE id = :id');
             $stmt->execute([':id' => $id]);
-            return $this->success($stmt->fetch(), 'Record updated');
+            $record=$stmt->fetch();
+            $record += (new GiftCertificateLedger($db))->recordSummary($id);
+            return $this->success($record, 'Record updated');
+        } catch (\DomainException $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            return $this->error($e->getMessage(),409);
         } catch (\InvalidArgumentException $e) {
             $db->rollBack();
             return $this->error($e->getMessage(), 422);
@@ -442,13 +538,31 @@ class RecordController extends AbstractController
 
     function delete(Request $request, array $params): JsonResponse
     {
-        try { $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
+        try { $user = $this->requireAuth($request); } catch (\RuntimeException $e) { return $this->error($e->getMessage(), 401); }
         $id = (int)($params['id'] ?? 0);
         if ($id <= 0) return $this->error('Invalid ID');
 
         $db = Database::connect();
-        $stmt = $db->prepare('DELETE FROM records WHERE id = :id');
-        $stmt->execute([':id' => $id]);
-        return $this->success(null, 'Record deleted');
+        $db->beginTransaction();
+        try {
+            $stmt=$db->prepare('SELECT id FROM records WHERE id=? FOR UPDATE');
+            $stmt->execute([$id]);
+            if ($stmt->fetch()) {
+                $ledger=new GiftCertificateLedger($db);
+                $allocation=$ledger->forRecord($id);
+                if ($allocation && $allocation['state']==='spent') throw new \DomainException('Запись со списанным сертификатом нельзя удалить без отдельной операции возврата',409);
+                if ($allocation) $ledger->releaseRecord($id,self::giftActor($user),true);
+                $stmt=$db->prepare('DELETE FROM records WHERE id=:id');
+                $stmt->execute([':id'=>$id]);
+            }
+            $db->commit();
+            return $this->success(null,'Record deleted');
+        } catch(\DomainException $e) {
+            if($db->inTransaction())$db->rollBack();
+            return $this->error($e->getMessage(),409);
+        } catch(\Throwable $e) {
+            if($db->inTransaction())$db->rollBack();
+            return $this->error('Не удалось удалить запись');
+        }
     }
 }

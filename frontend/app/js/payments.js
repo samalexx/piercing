@@ -17,9 +17,12 @@ const Payments = {
 
     summary(r) {
         const advance = this.cents(r.prepayment);
-        const balance = this.cents(r.total_price) - (r.prepayment_status === 'refunded' ? 0 : advance);
+        const covered = this.cents(r.gift_certificate_covered_amount);
+        const balance = Math.max(0, this.cents(r.total_price) - covered - (r.prepayment_status === 'refunded' ? 0 : advance));
         const second = this.cents(r.second_payment_amount);
         const lines = [];
+        if (covered) lines.push('По сертификату · ' + this.money(covered));
+        else if (r.gift_certificate_state === 'released') lines.push('Резерв сертификата снят');
         if (advance) lines.push('Аванс · ' + this.methods[r.prepayment_method] + ' ' + this.money(advance));
         if (advance && r.status === 'cancelled') lines.push(`<span class="refund-label ${r.prepayment_status || ''}">${this.policyLabel(r)}</span>`);
         if (r.status === 'cancelled') return `<span class="payment-lines">${lines.join('<br>') || 'Без предоплаты'}</span>`;
@@ -29,22 +32,22 @@ const Payments = {
                 lines.push((this.methods[r.payment_method] || 'Не указано') + ' ' + this.money(balance - second));
             }
             if (second) lines.push(this.methods[r.second_payment_method] + ' ' + this.money(second));
-        } else if (advance && r.status === 'cancelled') lines.push('Оплачено полностью');
+        } else if (covered && r.status !== 'cancelled') lines.push('Доплата не требуется');
         return '<span class="payment-lines">' + (lines.join('<br>') || '—') + '</span>';
     },
 
     dashboard(rows) {
-        const labels = {prepayment: 'Предоплата', ...this.methods};
+        const labels = {prepayment: 'Предоплата', ...this.methods, certificate: 'Сертификаты'};
         const totals = new Map(Object.keys(labels).map(method => [method, 0]));
         for (const row of rows) totals.set(row.method, this.cents(row.amount));
         const values = Array.from(totals, ([method, amount]) =>
             '<div><span>' + (labels[method] || 'Не указано') + '</span><strong>' + this.money(amount) + '</strong></div>');
         return '<section class="chart-card payment-report"><h3>Способы оплаты</h3><div>' +
-            values.join('') + '</div><p>По дате записи. При отмене учитывается только невозвратная предоплата. Наличные и переводы — остаток при завершении.</p></section>';
+            values.join('') + '</div><p>По дате записи. При отмене учитывается только невозвратная предоплата. Наличные и переводы — остаток при завершении. Сертификаты учитываются в день выпуска, при посещении учитывается только доплата.</p></section>';
     },
 
     // Отдельные экземпляры для редактора записи и окна завершения.
-    mount(root, record, total) {
+    mount(root, record, total, coverage = () => this.cents(record.gift_certificate_covered_amount)) {
         const select = (name, label) => {
             const options = Object.entries(this.methods).map(([key, title]) =>
                 '<option value="' + key + '">' + title + '</option>').join('');
@@ -54,6 +57,7 @@ const Payments = {
         const amount = (name, label) => '<label>' + label + '<input name="' + name +
             '" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0"></label>';
         root.innerHTML = '<div class="pay-line">Стоимость услуг <strong data-total></strong></div>' +
+            '<div class="pay-line" data-gift-line hidden>По сертификату <strong data-covered></strong></div>' +
             '<div class="pay-pair">' + amount('advance', 'Предоплата, ₽') + select('advanceMethod', 'Способ предоплаты') + '</div>' +
             '<div class="pay-line">К оплате <strong data-balance></strong></div>' +
             '<div data-rest><label class="split-toggle"><input type="checkbox" name="split">Разделить оплату</label>' +
@@ -75,17 +79,20 @@ const Payments = {
         second.value = record.second_payment_method || '';
         split.checked = !!record.second_payment_method;
         if (split.checked) {
-            part.value = (this.cents(record.total_price) - (refunded ? 0 : this.cents(record.prepayment)) -
-                this.cents(record.second_payment_amount)) / 100;
+            part.value = (this.cents(record.total_price) - this.cents(record.gift_certificate_covered_amount) -
+                (refunded ? 0 : this.cents(record.prepayment)) - this.cents(record.second_payment_amount)) / 100;
         }
 
         const refresh = (validate = false) => {
             const price = total();
             const paid = this.cents(advance.value);
-            const balance = price - (refunded ? 0 : paid);
+            const covered = Math.max(0,Math.min(price,coverage(price)));
+            const balance = price - covered - (refunded ? 0 : paid);
             const divided = balance > 0 && split.checked;
             const remainder = divided ? balance - this.cents(part.value) : 0;
             find('[data-total]').textContent = this.money(price);
+            find('[data-gift-line]').hidden = !covered;
+            find('[data-covered]').textContent = this.money(covered);
             find('[data-balance]').textContent = this.money(Math.max(0, balance));
             advanceMethod.disabled = !paid;
             find('[data-rest]').hidden = balance <= 0;
@@ -98,7 +105,7 @@ const Payments = {
                 second.disabled = true;
             }
             let error = '';
-            if (!advance.validity.valid || balance < 0) error = 'Проверьте предоплату. Максимум ' + this.money(price);
+            if (!advance.validity.valid || balance < 0) error = 'Проверьте предоплату. Максимум ' + this.money(price-covered);
             else if (divided && (!part.validity.valid || remainder <= 0 || (part.value && remainder >= balance))) {
                 error = 'Обе части должны быть больше нуля';
             } else if (validate && paid && !advanceMethod.value) error = 'Выберите способ предоплаты';
@@ -122,6 +129,7 @@ const Payments = {
         };
         root.closest('.modal').oninput = () => refresh();
         root.readPayments = () => refresh(true);
+        root.refreshPayments = () => refresh();
         refresh();
     }
 };

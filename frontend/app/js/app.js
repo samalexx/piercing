@@ -41,9 +41,11 @@ var App = {
 
     loadPage: function(page) {
         var self = this;
+        if (typeof Certificates !== 'undefined') Certificates.leave();
         fetch('/app/views/pages/' + page + '.php' + this.buildQuery())
             .then(function(r) { return r.text(); })
             .then(function(html) {
+                if (typeof Certificates !== 'undefined') Certificates.leave();
                 if (self.chartInstance) {
                     self.chartInstance.destroy();
                     self.chartInstance = null;
@@ -64,8 +66,10 @@ var App = {
                 }
                 if (page === 'records') self.switchRecordsTab('active');
                 if (page === 'admin') self.loadPiercingTypes();
+                if (page === 'certificates') Certificates.enter();
             })
             .catch(function() {
+                if (typeof Certificates !== 'undefined') Certificates.leave();
                 document.body.innerHTML = '<div style="text-align:center;padding:40px;color:var(--accent)">Ошибка загрузки страницы</div>';
                 App.showNotify('Ошибка загрузки страницы');
             });
@@ -257,7 +261,7 @@ var App = {
             // Только после renderDashboard — он создаёт canvas для графика
             ws_globals.api.get('/dashboard/chart?' + query, function(res2) {
                 if (!current() || res2.error) return;
-                self.renderChart(res.data.total_records ? res2.data : [], res.data.monthly_chart ? 'year' : self.dashboardPeriod);
+                self.renderChart((res.data.total_records || res.data.gift_certificate_count) ? res2.data : [], res.data.monthly_chart ? 'year' : self.dashboardPeriod);
             });
         });
 
@@ -499,6 +503,7 @@ var App = {
                 <div class="upcoming-service-item">\
                     <div class="upcoming-service-main">\
                         <span class="upcoming-service-name">' + App.escapeHtml(r.client_name) + '</span>\
+                        ' + Studio.certificateBadge(r) + '\
                         <span class="upcoming-service-piercing">' + App.escapeHtml(r.piercing_types || '—') + ' · ' + ws_globals.formatMoney(r.total_master_income || 0) + '</span>\
                     </div>\
                     <div class="upcoming-service-meta">\
@@ -543,7 +548,7 @@ var App = {
                     <div class="chart-card">\
                         <h3>Динамика доходов</h3>\
                         <canvas id="incomeChart"></canvas>\
-                        <div id="incomeChartEmpty" class="chart-empty" style="display:none">Нет записей за этот период</div>\
+                        <div id="incomeChartEmpty" class="chart-empty" style="display:none">Нет доходов за этот период</div>\
                     </div>\
                     <div class="chart-card">\
                         <h3>По платформам</h3>\
@@ -573,7 +578,7 @@ var App = {
             typeHtml += '<tr><td data-label="Тип">' + item.type + '</td><td data-label="Кол-во">' + item.count + '</td><td data-label="Сумма">' + ws_globals.formatMoney(item.total) + '</td></tr>';
         });
         document.getElementById('by-type-body').innerHTML = typeHtml || '<tr><td colspan="3">' + Studio.empty('Нет данных за период') + '</td></tr>';
-        if (data.is_forecast) content.querySelector('.charts-row h3').textContent = 'Доход по записям · прогноз';
+        if (data.is_forecast) content.querySelector('.charts-row h3').textContent = 'Доходы · прогноз';
         Studio.animateIncome(content, Number(data.net_master_income));
     },
 
@@ -963,6 +968,7 @@ var App = {
 
         ws_globals.api.get('/piercing-types', function(typesRes) {
             ws_globals.api.get('/platforms', function(platRes) {
+                ws_globals.api.get('/gift-certificates', function(giftRes) {
                 var types = typesRes.data || [];
                 var platforms = platRes.data || [];
 
@@ -1002,6 +1008,14 @@ var App = {
                 });
 
                 const original = recordData || {};
+                const spentGift = original.gift_certificate_state === 'spent';
+                const cancelledGift = original.status === 'cancelled';
+                const ownGiftId = Number(original.gift_certificate_id || 0);
+                if (giftRes.error && original.gift_certificate_state === 'reserved') {
+                    self.showNotify('Не удалось загрузить остаток сертификата. Откройте запись заново.');
+                    return;
+                }
+                const giftRows = giftRes.error ? [] : (giftRes.data || []);
                 const dateVal = original.record_date || '';
                 const expanded = original.description || original.platform_user || original.platform_id;
                 formContent.innerHTML = `
@@ -1054,6 +1068,11 @@ var App = {
                         ${types.length > 5 ? '<input type="search" class="service-search" placeholder="Найти услугу" aria-label="Найти услугу">' : ''}
                         <div class="piercing-items-list">${piercingHtml || 'Сначала добавьте услугу в разделе «Управление»'}</div>
                     </div>
+                    <div class="form-group">
+                        <label for="f-gift-certificate">Оплата сертификатом</label>
+                        <select id="f-gift-certificate"><option value="">Без сертификата</option></select>
+                        <p id="f-gift-info" class="gc-muted"></p>
+                    </div>
                     <div class="payment-box"></div>
                     <div class="btn-group">
                         <button class="btn-cancel" onclick="App.closeRecordForm()">Отмена</button>
@@ -1079,7 +1098,39 @@ var App = {
                         return Number(selectedPiercingIds[cb.value]) === Number(cb.closest('.piercing-item').querySelector('.piercing-qty').value);
                     });
                 };
-                Payments.mount(formContent.querySelector('.payment-box'), recordData || {}, function() {
+                const giftSelect = document.getElementById('f-gift-certificate');
+                const giftInfo = document.getElementById('f-gift-info');
+                const giftMap = new Map();
+                giftRows.forEach(function(row) {
+                    const id = Number(row.id);
+                    if ((row.status !== 'issued' || row.reconciliation_required) && id !== ownGiftId) return;
+                    if (Payments.cents(row.available_amount) <= 0 && id !== ownGiftId) return;
+                    giftMap.set(id,row);
+                    const option = document.createElement('option');
+                    option.value = String(id);
+                    const own = id===ownGiftId && original.gift_certificate_state==='reserved';
+                    const usable = own ? Payments.cents(row.remaining_amount) : Payments.cents(row.available_amount);
+                    option.textContent = '№'+id+' · '+(row.recipient||'Без получателя')+' · '+Payments.money(usable)+(own?' для этой записи':' доступно')+' · …'+row.code_suffix;
+                    giftSelect.append(option);
+                });
+                if (ownGiftId && !giftMap.has(ownGiftId)) {
+                    const option = document.createElement('option');
+                    option.value=String(ownGiftId);
+                    option.textContent='Сертификат №'+ownGiftId+' · '+(spentGift?'списан':cancelledGift?'резерв снят':'недоступен');
+                    giftSelect.append(option);
+                }
+                giftSelect.value=ownGiftId?String(ownGiftId):'';
+                giftSelect.disabled=spentGift||cancelledGift;
+                const coverage = function(price) {
+                    if (spentGift) return Payments.cents(original.gift_certificate_covered_amount);
+                    if (cancelledGift || !giftSelect.value) return 0;
+                    const id=Number(giftSelect.value), row=giftMap.get(id);
+                    if (!row || row.status!=='issued' || row.reconciliation_required) return 0;
+                    const own=id===ownGiftId && original.gift_certificate_state==='reserved'?Payments.cents(original.gift_certificate_covered_amount):0;
+                    if (own && formContent.sameServices()) return own;
+                    return Math.min(price,Payments.cents(own?row.remaining_amount:row.available_amount));
+                };
+                const totalForForm = function() {
                     if (formContent.sameServices()) return Payments.cents(recordData.total_price);
                     var date = document.getElementById('f-date').value;
                     var period = periods.find(p => date && p.start_date <= date && (!p.end_date || p.end_date >= date));
@@ -1089,14 +1140,49 @@ var App = {
                         cents += Payments.cents(cb.dataset.price) * Math.max(1, parseInt(qty) || 1);
                     });
                     return Math.round(cents * (10000 - Payments.cents(period && period.discount_percent)) / 10000);
-                });
+                };
+                formContent.giftSelection = function() {
+                    const id=giftSelect.value?Number(giftSelect.value):null;
+                    if (spentGift || cancelledGift) return {valid:true,id:id,expected:null};
+                    if (!id) return {valid:true,id:null,expected:null};
+                    const row=giftMap.get(id), date=document.getElementById('f-date').value;
+                    const amount=coverage(totalForForm());
+                    if (!row || row.status!=='issued' || row.reconciliation_required || (date && date>row.expires_on) || amount<=0) {
+                        return {valid:false,id:id,expected:null};
+                    }
+                    return {valid:true,id:id,expected:(amount/100).toFixed(2)};
+                };
+                Payments.mount(formContent.querySelector('.payment-box'), original,totalForForm,coverage);
+                const refreshGift = function() {
+                    const selected=formContent.giftSelection();
+                    const amount=coverage(totalForForm());
+                    if (spentGift) giftInfo.textContent='Сертификат уже списан. Дата, услуги и оплата зафиксированы.';
+                    else if (cancelledGift) giftInfo.textContent=ownGiftId?'Резерв снят. При восстановлении проверится доступность сертификата.':'';
+                    else if (!selected.id) giftInfo.textContent=giftRes.error?'Реестр сертификатов недоступен.':'';
+                    else if (!selected.valid) giftInfo.textContent='Сертификат недоступен, просрочен или дата визита позже срока. Выберите другой или снимите резерв.';
+                    else {
+                        const unused=Math.max(0,Payments.cents(giftMap.get(selected.id).remaining_amount)-amount);
+                        giftInfo.textContent='Сертификат зарезервируется целиком. Покрытие '+Payments.money(amount)+'; доплата '+Payments.money(Math.max(0,totalForForm()-amount))+'. При завершении код закроется.'+
+                            (unused?' Неиспользованная сумма '+Payments.money(unused)+' сохранится в истории.':'');
+                    }
+                    formContent.querySelector('.payment-box').refreshPayments();
+                };
+                formContent.oninput=refreshGift;
+                giftSelect.addEventListener('change',refreshGift);
+                if(spentGift){
+                    document.getElementById('f-date').disabled=true;
+                    formContent.querySelectorAll('.date-shortcuts button,.piercing-items-list input,.piercing-items-list button').forEach(e=>e.disabled=true);
+                    formContent.querySelector('.payment-box').inert=true;
+                }
+                refreshGift();
 
                 // Поле количества активно только у отмеченных типов
                 document.querySelectorAll('.piercing-items-list input[type="checkbox"]').forEach(function(cb) {
                     cb.addEventListener('change', function() {
                         var qty = document.querySelector('.piercing-qty[data-type-id="' + this.value + '"]');
-                        if (qty) qty.disabled = !this.checked;
+                        if (qty) qty.disabled = spentGift || !this.checked;
                     });
+                });
                 });
             });
         });
@@ -1136,6 +1222,8 @@ var App = {
         for (const input of form.querySelectorAll('.piercing-qty:enabled')) {
             if (!input.reportValidity()) return;
         }
+        const gift = form.giftSelection ? form.giftSelection() : {valid:true,id:null,expected:null};
+        if (!gift.valid) { this.showNotify('Проверьте доступность и срок сертификата'); return; }
         var payments = form.querySelector('.payment-box').readPayments();
         if (!payments) return;
         // Есть дата и время — активная, иначе на уточнении
@@ -1150,7 +1238,9 @@ var App = {
             platform_id: platformId ? parseInt(platformId) : null,
             platform_user: platformUser || null,
             items: items,
-            status: status
+            status: status,
+            gift_certificate_id: gift.id,
+            gift_certificate_expected_amount: gift.expected
         };
 
         var self = this;
@@ -1217,7 +1307,9 @@ var App = {
         const time = r.record_time ? r.record_time.slice(0, 5) : 'Время не указано';
         const total = Payments.cents(r.total_price);
         const advance = Payments.cents(r.prepayment);
-        const balance = total - (r.prepayment_status === 'refunded' ? 0 : advance);
+        const covered = Payments.cents(r.gift_certificate_covered_amount);
+        const spentGift = r.gift_certificate_state === 'spent';
+        const balance = Math.max(0,total - covered - (r.prepayment_status === 'refunded' ? 0 : advance));
         const second = Payments.cents(r.second_payment_amount);
         const row = (title, cents) => `<div class="visit-row"><span>${this.escapeHtml(title)}</span><b>${Payments.money(cents)}</b></div>`;
         let subtotal = 0;
@@ -1228,6 +1320,8 @@ var App = {
             return row(item.piercing_type_name + (qty > 1 ? ' × ' + qty : ''), amount);
         }).join('');
         const parts = [];
+        if (covered) parts.push(row('Сертификат №'+r.gift_certificate_id+(spentGift?' · списано':' · резерв'),covered));
+        else if(r.gift_certificate_state==='released')parts.push('<p class="gc-muted">Резерв сертификата снят</p>');
         if (advance) parts.push(row('Предоплата · ' + Payments.methods[r.prepayment_method], advance));
         if (advance && r.status === 'cancelled') parts.push(`<div class="refund-label ${r.prepayment_status || ''}">${Payments.policyLabel(r)}</div>`);
         if (!cancelled && balance && (r.payment_method || done)) {
@@ -1246,7 +1340,7 @@ var App = {
             </header>
             <div class="visit-client">
                 <span aria-hidden="true">${this.escapeHtml(initials)}</span>
-                <div><h2 id="visit-title">${this.escapeHtml(name)}</h2>${contact ? `<small>${this.escapeHtml(contact)}</small>` : ''}</div>
+                <div><h2 id="visit-title">${this.escapeHtml(name)}</h2>${contact ? `<small>${this.escapeHtml(contact)}</small>` : ''}${Studio.certificateBadge(r)}</div>
             </div>
             <div class="visit-time">
                 <span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18"/></svg>${date}</span>
@@ -1269,26 +1363,28 @@ var App = {
                     : row(done || !balance ? 'Оплачено' : 'К оплате', done || !balance ? total : balance)}</div>
                 ${cancelled && advance ? '<button class="visit-refund">Изменить статус предоплаты</button>' : ''}
             </section>
-            ${cancelled ? '' : `<div class="visit-income">${row('Доход мастера', Payments.cents(r.total_master_income))}</div>`}
+            ${cancelled ? '' : `<div class="visit-income">${row('Доход мастера', Math.max(0,Payments.cents(r.total_master_income)-covered))}</div>`}
+            ${r.gift_certificate_reconciliation_required?'<p class="gc-note">Сертификат требует сверки истории или резервов. Новое погашение недоступно.</p>':''}
             <div class="visit-transitions">
-                ${cancelled ? '' : '<button class="visit-cancel">Отменить запись</button>'}
+                ${cancelled || spentGift ? '' : '<button class="visit-cancel">Отменить запись</button>'}
                 ${cancelled ? '<button class="visit-reopen">Вернуть в активные</button>' : ''}
             </div>
             <footer class="btn-group">
                 <button class="btn-cancel visit-edit">${this.icons.edit} Редактировать</button>
-                <button class="btn-save visit-next">${done ? 'Вернуть в активные' : 'Завершить запись'}</button>
+                ${spentGift || r.gift_certificate_reconciliation_required || (cancelled && r.gift_certificate_state==='released') ? '' : `<button class="btn-save visit-next">${done ? 'Вернуть в активные' : 'Завершить запись'}</button>`}
             </footer>`;
         if (cancelled) {
             content.querySelector('.visit-reopen').onclick = () => this.setRecordStatus(r.id, 'active');
             if (advance) content.querySelector('.visit-refund').onclick = () => this.showCancellation(r);
-        } else {
+        } else if (!spentGift) {
             content.querySelector('.visit-cancel').onclick = () => this.showCancellation(r);
         }
         content.querySelector('.visit-edit').onclick = () => {
             this.closeRecordDetail();
             this.showRecordForm(r.id, r);
         };
-        content.querySelector('.visit-next').onclick = () => {
+        const visitNext=content.querySelector('.visit-next');
+        if (visitNext) visitNext.onclick = () => {
             if (done) this.setRecordStatus(r.id, 'active');
             else this.showCheckout(r);
         };
@@ -1333,9 +1429,12 @@ var App = {
 
     showCheckout: function(r) {
         const content = document.getElementById('record-detail-content');
+        const covered=Payments.cents(r.gift_certificate_covered_amount);
+        const unused=Math.max(0,Payments.cents(r.gift_certificate_nominal)-covered);
         content.innerHTML = `
             <h2 id="visit-title">Завершение записи</h2>
             <div class="payment-box" data-checkout="true"></div>
+            ${covered?'<p class="gc-note">После подтверждения сертификат закроется; повторное использование недоступно. '+(unused?'Неиспользованная сумма '+Payments.money(unused)+' сохранится в истории.':'')+'</p>':''}
             <footer class="btn-group">
                 <button class="btn-cancel">Назад</button>
                 <button class="btn-save">Подтвердить</button>
